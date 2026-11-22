@@ -1,31 +1,5 @@
 <template>
-  <div class="pin-root" @pointerdown="onDragStart" @wheel.prevent="onWheel" @pointerenter="hovering = true" @pointerleave="hovering = false">
-    <!-- 工具条悬停显示，覆盖图片而不占用截图区域 -->
-    <div class="pin-toolbar" :class="{ show: hovering }" @pointerdown.stop>
-      <button class="pt-btn" type="button" :aria-label="t('screenshot.pin.zoomOut')" @click="stepZoom(-0.25)">
-        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 8h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-      </button>
-      <span class="pt-zoom">{{ zoomLabel }}</span>
-      <button class="pt-btn" type="button" :aria-label="t('screenshot.pin.zoomIn')" @click="stepZoom(0.25)">
-        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 4v8M4 8h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-      </button>
-      <span class="pt-divider" aria-hidden="true"></span>
-      <span class="pt-opacity" @pointerdown.stop>
-        {{ t('screenshot.pin.opacity', { value: opacity }) }}
-        <input v-model.number="opacity" class="pt-slider" type="range" min="20" max="100" step="5" :aria-label="t('screenshot.pin.opacityLabel')" />
-      </span>
-      <span class="pt-divider" aria-hidden="true"></span>
-      <button class="pt-btn" :class="{ active: alwaysOnTop }" type="button" :aria-label="t('screenshot.pin.alwaysOnTop')" :title="t('screenshot.pin.alwaysOnTop')" @click="toggleAlwaysOnTop">
-        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9.5 2.5 13.5 6.5 11.2 7.1 8.9 9.4C8.7 10.5 9 11.6 9.8 12.4L8.4 13.8C6.9 12.3 5.9 11 5.5 9.9L2.7 12.8 1.6 11.7 4.4 8.9C3.3 8.5 2 7.5 0.6 6L2 4.6C2.8 5.4 3.9 5.7 5 5.5L7.3 3.2Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" transform="translate(1 1)"/></svg>
-      </button>
-      <button class="pt-btn" type="button" :aria-label="t('screenshot.copy')" :title="t('screenshot.copy')" @click="copyImage">
-        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.8" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
-      </button>
-      <button class="pt-btn pt-close" type="button" :aria-label="t('screenshot.cancel')" :title="t('screenshot.pin.unpin')" @click="closeSelf">
-        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-      </button>
-    </div>
-
+  <div class="pin-root" @pointerdown="onPointerDown" @wheel.prevent="onWheel" @pointerleave="closeMenu" @contextmenu.prevent="onContextMenu">
     <!-- 贴住的截图本体 -->
     <div class="pin-card" :style="{ opacity: opacity / 100 }">
       <div class="pin-stage" @dblclick="closeSelf" @auxclick="onAuxClick">
@@ -46,6 +20,53 @@
       </div>
     </div>
 
+    <!-- 右键菜单：替代原顶部悬浮条，任何操作都不遮挡贴图内容 -->
+    <div
+      v-if="menuOpen"
+      class="pin-menu"
+      role="menu"
+      :aria-label="t('screenshot.pin.menu')"
+      :style="{ left: `${menuX}px`, top: `${menuY}px` }"
+      @pointerdown.stop
+      @contextmenu.prevent
+      @wheel.stop
+    >
+      <div class="pm-row">
+        <button class="pm-btn" type="button" :aria-label="t('screenshot.pin.zoomOut')" @click="stepZoom(-0.25)">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 8h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
+        <span class="pm-value">{{ zoomLabel }}</span>
+        <button class="pm-btn" type="button" :aria-label="t('screenshot.pin.zoomIn')" @click="stepZoom(0.25)">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 4v8M4 8h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="pm-row">
+        <span class="pm-opacity">
+          {{ t('screenshot.pin.opacity', { value: opacity }) }}
+          <input v-model.number="opacity" class="pt-slider" type="range" min="20" max="100" step="5" :aria-label="t('screenshot.pin.opacityLabel')" />
+        </span>
+      </div>
+      <span class="pm-divider" aria-hidden="true"></span>
+      <button class="pm-item" type="button" role="menuitemcheckbox" :aria-checked="alwaysOnTop" @click="toggleAlwaysOnTop">
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9.5 2.5 13.5 6.5 11.2 7.1 8.9 9.4C8.7 10.5 9 11.6 9.8 12.4L8.4 13.8C6.9 12.3 5.9 11 5.5 9.9L2.7 12.8 1.6 11.7 4.4 8.9C3.3 8.5 2 7.5 0.6 6L2 4.6C2.8 5.4 3.9 5.7 5 5.5L7.3 3.2Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" transform="translate(1 1)"/></svg>
+        <span>{{ t('screenshot.pin.alwaysOnTop') }}</span>
+        <svg v-if="alwaysOnTop" class="pm-check" width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5l3 3 7-7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button class="pm-item" type="button" role="menuitem" @click="copyImage(); closeMenu()">
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.8" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        <span>{{ t('screenshot.copy') }}</span>
+      </button>
+      <button class="pm-item" type="button" role="menuitem" @click="resetView(); closeMenu()">
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.8 8a5.8 5.8 0 1 1-1.7-4.1M13.8 2.8v2.7h-2.7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>{{ t('screenshot.pin.reset') }}</span>
+      </button>
+      <span class="pm-divider" aria-hidden="true"></span>
+      <button class="pm-item pm-danger" type="button" role="menuitem" @click="closeSelf">
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <span>{{ t('screenshot.pin.unpin') }}</span>
+      </button>
+    </div>
+
     <span class="pin-hint" :class="{ hide: hintHidden }">{{ t('screenshot.pin.hint') }}</span>
   </div>
 </template>
@@ -59,10 +80,14 @@ import { copyScreenshotFile, takePinPath } from '@/api/screenshot'
 
 const { t } = useI18n()
 const window_ = getCurrentWindow()
+
+// 菜单尺寸估值：右键弹出位置钳制用（CSS 改动时同步更新）
+const MENU_W = 176
+const MENU_H = 236
+
 const src = ref('')
 const rawPath = ref('')
 const failed = ref(false)
-const hovering = ref(false)
 const opacity = ref(100)
 const zoom = ref(1)
 const alwaysOnTop = ref(true)
@@ -70,6 +95,9 @@ const imgEl = ref<HTMLImageElement | null>(null)
 const natural = ref<{ w: number; h: number } | null>(null)
 const displayScale = ref(1)
 const hintHidden = ref(false)
+const menuOpen = ref(false)
+const menuX = ref(0)
+const menuY = ref(0)
 
 const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`)
 const imgStyle = computed(() =>
@@ -115,6 +143,7 @@ function stepZoom(delta: number) {
 
 /** 滚轮缩放 / Ctrl+滚轮透明度（PixPin 交互） */
 function onWheel(event: WheelEvent) {
+  closeMenu()
   const up = event.deltaY < 0
   if (event.ctrlKey || event.metaKey) {
     const next = Math.min(100, Math.max(20, opacity.value + (up ? 5 : -5)))
@@ -146,15 +175,45 @@ async function toggleAlwaysOnTop() {
   }
 }
 
-function onDragStart(event: PointerEvent) {
+/** 重置显示：缩放与不透明度一并复原 */
+function resetView() {
+  zoom.value = 1
+  opacity.value = 100
+  void applySize()
+}
+
+function closeMenu() {
+  menuOpen.value = false
+}
+
+/** 右键弹出贴图菜单：坐标钳制在窗口内，贴图窗口本身就只有图片大 */
+function onContextMenu(event: MouseEvent) {
+  const margin = 4
+  menuX.value = Math.max(
+    margin,
+    Math.min(event.clientX - 8, window.innerWidth - MENU_W - margin)
+  )
+  menuY.value = Math.max(
+    margin,
+    Math.min(event.clientY - 6, window.innerHeight - MENU_H - margin)
+  )
+  menuOpen.value = true
+}
+
+function onPointerDown(event: PointerEvent) {
   if (event.button !== 0) return
+  // 菜单开着时，窗口内下一次点击先收起菜单，不触发拖动
+  if (menuOpen.value) {
+    closeMenu()
+    return
+  }
   // 双击关闭：系统拖拽循环可能吞掉 dblclick，用 detail 点击计数兜底
   if ((event as MouseEvent).detail >= 2) {
     void closeSelf()
     return
   }
   const target = event.target as HTMLElement
-  if (target.closest('.pin-toolbar') || target.closest('input')) return
+  if (target.closest('input')) return
   void window_.startDragging()
 }
 
@@ -178,6 +237,11 @@ async function closeSelf() {
 function onKeyDown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()
+    // 菜单开着先收菜单；没有菜单才关闭贴图
+    if (menuOpen.value) {
+      closeMenu()
+      return
+    }
     void closeSelf()
   }
 }
@@ -243,36 +307,29 @@ onUnmounted(() => {
   font-size: 12px;
 }
 
-.pin-toolbar {
+.pin-menu {
   position: absolute;
-  top: 5px;
-  left: 50%;
-  transform: translateX(-50%);
+  z-index: 5;
   display: flex;
-  align-items: center;
-  gap: 2px;
-  height: 34px;
-  padding: 0 6px;
-  border-radius: 9px;
+  flex-direction: column;
+  padding: 5px;
+  border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--bg);
   box-shadow: 0 10px 26px rgba(39, 40, 46, 0.16);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.15s ease;
-  z-index: 3;
 }
 
-.pin-toolbar.show {
-  opacity: 1;
-  pointer-events: auto;
+.pm-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 
-.pt-btn {
+.pm-btn {
   display: grid;
   place-items: center;
   width: 26px;
-  height: 24px;
+  height: 26px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -280,41 +337,23 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
-.pt-btn:hover {
+.pm-btn:hover {
   background: rgb(var(--ink-rgb) / 0.06);
   color: var(--text);
 }
 
-.pt-btn.active {
-  color: rgb(var(--accent-rgb));
-}
-
-.pt-btn.pt-close {
-  color: var(--danger);
-}
-
-.pt-btn.pt-close:hover {
-  background: rgb(var(--danger-rgb) / 0.1);
-}
-
-.pt-zoom {
-  padding: 0 2px;
+.pm-value {
+  min-width: 38px;
+  text-align: center;
   font: 500 10px var(--jedi-font-mono);
   color: var(--text);
 }
 
-.pt-divider {
-  width: 1px;
-  height: 16px;
-  margin: 0 3px;
-  background: var(--border);
-}
-
-.pt-opacity {
+.pm-opacity {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 24px;
+  height: 26px;
   padding: 0 8px;
   border-radius: 6px;
   background: rgb(var(--accent-rgb) / 0.08);
@@ -327,6 +366,44 @@ onUnmounted(() => {
   width: 72px;
   accent-color: var(--accent);
   cursor: pointer;
+}
+
+.pm-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+
+.pm-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 11.5px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.pm-item:hover {
+  background: rgb(var(--ink-rgb) / 0.06);
+}
+
+.pm-item .pm-check {
+  margin-left: auto;
+  color: var(--accent);
+}
+
+.pm-danger {
+  color: var(--danger);
+}
+
+.pm-danger:hover {
+  background: rgb(var(--danger-rgb) / 0.1);
 }
 
 .pin-hint {
@@ -353,7 +430,6 @@ onUnmounted(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pin-toolbar,
   .pin-hint {
     transition: none;
   }

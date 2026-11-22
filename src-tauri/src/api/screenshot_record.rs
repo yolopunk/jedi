@@ -2,7 +2,7 @@
 //
 // 录制期间保留点击穿透的选区边框（Windows 使用排除出系统捕获的原生边框），
 // 悬浮控制条提供「停止」；达到最长时长自动停止；窗口关闭/应用退出时通过
-// stop + join 干净收尾并产出文件，不泄漏线程。
+// stop 标志 + 完成信号限时收尾并产出文件（绝不 join，见 finish_record 注释）。
 
 #[cfg(not(target_os = "windows"))]
 use crate::api::screenshot::keep_selection_overlay;
@@ -16,7 +16,6 @@ use serde::Serialize;
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -25,6 +24,11 @@ const MAX_DURATION: Duration = Duration::from_secs(600);
 const DEFAULT_FPS: u32 = 24;
 /// OpenH264 不支持小于 16 像素的宽或高。
 const MIN_RECORD_SIZE: u32 = 16;
+
+/// 显示器几何：桌面坐标原点 + 物理像素宽高。
+pub type MonitorGeometry = (i32, i32, u32, u32);
+/// 选区：显示器帧内的物理像素坐标与宽高。
+pub type CaptureRegion = (u32, u32, u32, u32);
 
 pub struct RecordState {
   active: Mutex<Option<ActiveRecord>>,
@@ -35,11 +39,13 @@ struct ActiveRecord {
   paused: Arc<AtomicBool>,
   /// 录制开始时刻（Unix 毫秒），悬浮条据此对表计时
   started_at_ms: u64,
-  handle: Option<JoinHandle<()>>,
+  /// 显示器几何与选区：截图快捷键找回悬浮条时按原位置重新弹出
+  monitor: MonitorGeometry,
+  region: CaptureRegion,
   result: Arc<Mutex<Option<Result<String, String>>>>,
-  /// 线程收尾信号：ExitRequested（主线程）收尾时不能用 join——
-  /// 录制线程结束前会 emit_to（tauri tracing 下 eval_script 阻塞等主线程），
-  /// join 会与其形成循环等待 → AppHang。改用通道限时等待。
+  /// 线程收尾信号：收尾方只做限时等待、绝不 join——
+  /// 录制线程收尾前可能 emit_to（tauri tracing 下 eval_script 阻塞等主线程），
+  /// join 会与其形成循环等待 → 停止命令挂死、会话残留、快捷键失灵。
   done: Option<std::sync::mpsc::Receiver<()>>,
 }
 
@@ -77,6 +83,13 @@ pub fn recording_snapshot(app: &AppHandle) -> Option<(u64, u64, bool)> {
     rec.started_at_ms,
     rec.paused.load(Ordering::Acquire),
   ))
+}
+
+/// 录屏进行中时返回其显示器几何与选区，供截图快捷键找回悬浮控制条。
+pub fn active_record_geometry(app: &AppHandle) -> Option<(MonitorGeometry, CaptureRegion)> {
+  let state = app.state::<RecordState>();
+  let guard = state.active.lock().unwrap();
+  guard.as_ref().map(|rec| (rec.monitor, rec.region))
 }
 
 /// H.264 YUV420 色度抽样要求宽高为偶数：向下取偶，最小 2。
@@ -393,31 +406,35 @@ fn record_thread(
     Ok(path.to_string_lossy().into_owned())
   })();
 
-  match &outcome {
+  let failed = outcome.is_err();
+  // 结果先入槽：收尾方（stop 命令 / 自动清理）拿到完成信号后总能读到结果。
+  *result.lock().unwrap() = Some(outcome.clone());
+  // 通知走独立线程：emit_to 在 tauri tracing 下可能阻塞等主线程执行脚本，
+  // 绝不能挡住本线程的完成信号——否则停止命令限时等待超时、会话窗口
+  // 残留在屏上、快捷键从此失灵（0.10.4 实测「录屏后 F1 没反应」路径）。
+  let notify_app = app.clone();
+  std::thread::spawn(move || match &outcome {
     Ok(path) => {
-      let _ = app.emit_to(
+      let _ = notify_app.emit_to(
         TOOLBAR_LABEL,
         "record-finished",
         &serde_json::json!({ "ok": true, "path": path }),
       );
     }
     Err(message) => {
-      let _ = app.emit_to(
+      let _ = notify_app.emit_to(
         TOOLBAR_LABEL,
         "record-finished",
         &serde_json::json!({ "ok": false, "message": message }),
       );
-      let _ = app.emit_to(
+      let _ = notify_app.emit_to(
         "main",
         "screenshot-notice",
         &vec!["record_failed".to_string()],
       );
     }
-  }
-  let failed = outcome.is_err();
-  *result.lock().unwrap() = Some(outcome);
-  // 收尾信号最后发出：emit_to 在 tauri tracing 下会阻塞等主线程执行脚本，
-  // ExitRequested（主线程）的 shutdown 依赖本信号限时等待，绝不 join。
+  });
+  // 完成信号在结果入槽之后发出：finish 只限时等这个信号，随后读结果槽。
   let _ = done.send(());
   if !stop.load(Ordering::Acquire) {
     tauri::async_runtime::spawn(async move {
@@ -501,7 +518,8 @@ pub async fn start_region_record(
   let thread_stop = stop.clone();
   let thread_paused = paused.clone();
   let thread_result = result.clone();
-  let handle = std::thread::spawn(move || {
+  // 线程完全分离（句柄不保存）：收尾只通过 done 信号 + 结果槽协作，绝不 join。
+  std::thread::spawn(move || {
     record_thread(
       thread_app,
       monitor_index,
@@ -521,7 +539,8 @@ pub async fn start_region_record(
     stop: stop.clone(),
     paused,
     started_at_ms,
-    handle: Some(handle),
+    monitor: geometry,
+    region,
     result,
     done: Some(done_rx),
   });
@@ -583,15 +602,19 @@ async fn finish_record(app: &AppHandle, record: ActiveRecord) -> Result<RecordOu
   record.stop.store(true, Ordering::Release);
   let app_for_close = app.clone();
   tauri::async_runtime::spawn_blocking(move || -> Result<RecordOutcome, String> {
-    if let Some(handle) = record.handle {
-      let _ = handle.join();
+    // 绝不 join：录制线程完成信号发出前结果已入槽，限时等待即可。
+    // （历史缺陷：线程收尾 emit_to 可能阻塞等主线程，无限 join 与其循环
+    //  等待 → 停止命令挂死、覆盖窗/取景框残留、快捷键从此失灵。）
+    if let Some(done) = record.done {
+      // 长录制的封装可能耗时数秒；超时则不再等待，线程会在后台自行写完文件。
+      let _ = done.recv_timeout(Duration::from_secs(10));
     }
     let outcome = record
       .result
       .lock()
       .unwrap()
       .take()
-      .unwrap_or_else(|| Err("录制线程未产出结果".to_string()));
+      .unwrap_or_else(|| Err("录制收尾超时，文件将在后台继续写入".to_string()));
     teardown_all(&app_for_close);
     if let Ok(path) = &outcome {
       let _ = app_for_close.emit_to("main", "screenshot-saved", path);
@@ -613,7 +636,7 @@ pub fn shutdown(app: &AppHandle) {
   if let Some(record) = taken {
     record.stop.store(true, Ordering::Release);
     if let Some(done) = record.done {
-      // 给封装留时间；emit 阻塞时信号不会到来，2s 后放弃
+      // 给封装留时间；信号不来（线程收尾被阻塞）则 2s 后放弃
       let _ = done.recv_timeout(Duration::from_secs(2));
     }
   }

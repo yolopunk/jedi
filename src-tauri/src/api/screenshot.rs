@@ -413,21 +413,28 @@ pub async fn begin_capture(app: AppHandle) -> Result<Vec<MonitorFrameInfo>, Stri
     .capture_operation
     .try_lock()
     .map_err(|_| "截图操作进行中")?;
-  // 保留已经打开的选区、长截图或录屏，防止重复按下快捷键丢失编辑。
   if let Some(session) = state.session.lock().unwrap().as_ref() {
-    if session
+    let infos: Vec<MonitorFrameInfo> = session
       .monitors
       .iter()
-      .any(|frame| app.get_webview_window(&frame.label).is_some())
-    {
-      return Ok(
-        session
-          .monitors
-          .iter()
-          .map(|frame| frame.info(session.cursor, session.focus_index))
-          .collect(),
-      );
+      .map(|frame| frame.info(session.cursor, session.focus_index))
+      .collect();
+    // 录屏进行中：快捷键不是无响应，而是找回悬浮控制条
+    // （悬浮条被 Alt+F4 等关掉后也能救回，Esc 即可停止录制）。
+    if let Some((monitor, region)) = crate::api::screenshot_record::active_record_geometry(&app) {
+      show_toolbar(&app, monitor, region);
+      return Ok(infos);
     }
+    // 保留已经打开的选区或长截图，防止重复按下快捷键丢失编辑。
+    if session.monitors.iter().any(|frame| {
+      app
+        .get_webview_window(&frame.label)
+        .is_some_and(|window| window.is_visible().unwrap_or(true))
+    }) {
+      return Ok(infos);
+    }
+    // 覆盖窗存在但全部隐藏、又没有录屏：上一轮收尾异常留下的残局。
+    // 拆除后继续新一轮截图——否则这个死会话会让快捷键永远失灵。
   }
   teardown_all(&app);
 
@@ -827,7 +834,7 @@ pub(crate) fn show_toolbar(
   let position = Position::Physical(PhysicalPosition::new(px.round() as i32, py.round() as i32));
 
   let app_for_window = app.clone();
-  let _ = app.run_on_main_thread(move || {
+  if let Err(e) = app.run_on_main_thread(move || {
     let state = app_for_window.state::<ScreenshotState>();
     let current = state
       .session
@@ -869,13 +876,19 @@ pub(crate) fn show_toolbar(
     .transparent(true)
     .focused(true)
     .inner_size(480.0, 64.0);
-    if let Ok(window) = builder.build() {
-      let _ = window.set_position(position);
-      exclude_from_capture(&window);
-      let _ = window.show();
-      let _ = window.set_focus();
+    match builder.build() {
+      Ok(window) => {
+        let _ = window.set_position(position);
+        exclude_from_capture(&window);
+        let _ = window.show();
+        let _ = window.set_focus();
+      }
+      // 建窗失败必须留痕：悬浮条不弹出意味着这轮录屏/长截图没有任何停止入口。
+      Err(e) => eprintln!("failed to build screenshot toolbar: {}", e),
     }
-  });
+  }) {
+    eprintln!("failed to schedule screenshot toolbar: {}", e);
+  }
 }
 
 // 滚动模式不再注册任何全局快捷键：RegisterHotKey 会系统级吞键

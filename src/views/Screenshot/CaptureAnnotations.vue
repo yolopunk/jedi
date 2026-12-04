@@ -2,16 +2,27 @@
   <canvas
     ref="canvas"
     class="annotation-layer"
-    :class="{ drawing: tool && !disabled }"
+    :class="{ drawing: tool && !disabled, interactive: interactive && !disabled }"
     :width="crop.width"
     :height="crop.height"
     aria-hidden="true"
-    @pointerdown.stop="start"
-    @pointermove.stop="move"
-    @pointerup.stop="end"
+    @pointerdown="start"
+    @pointermove="move"
+    @pointerup="end"
     @pointercancel="abortStroke"
     @lostpointercapture="abortStroke"
   />
+  <div
+    v-if="curveHandle"
+    class="curve-handle"
+    :style="curveHandle"
+    aria-hidden="true"
+    @pointerdown.stop="startBend"
+    @pointermove.stop="bendMove"
+    @pointerup.stop="end"
+    @pointercancel="abortStroke"
+    @lostpointercapture="abortStroke"
+  ></div>
   <textarea
     v-if="textLayout"
     ref="textInput"
@@ -38,12 +49,16 @@ import type { PhysicalRect } from '@/api/screenshot'
 import {
   type Annotation,
   type AnnotationTool,
+  cloneAnnotation,
   drawAnnotations,
+  drawSelectionOutline,
+  hitTestAnnotation,
   MOSAIC_BLOCK,
   type Point,
   type Stroke,
   TEXT_FONT_FAMILY,
   TEXT_LINE_HEIGHT,
+  translateAnnotation,
 } from './capture-annotations'
 
 const props = defineProps<{
@@ -105,21 +120,58 @@ const textLayout = computed(() => {
     },
   }
 })
-const marks = shallowRef<Annotation[]>([])
-const undone = shallowRef<Annotation[]>([])
-const gesture = shallowRef<{ pointer: number; stroke: Stroke } | null>(null)
-const canUndo = computed(() => marks.value.length > 0)
-const canRedo = computed(() => undone.value.length > 0)
+
+// ---- 标注历史：快照栈，同时支持「新增」和「移动/弯曲」两类操作 ----
+const history = shallowRef<Annotation[][]>([[]])
+const cursorIndex = ref(0)
+const marks = computed<Annotation[]>(() => history.value[cursorIndex.value] ?? [])
+/** 手势过程中的实时预览（移动中的标注、被弯曲的箭头），提交后清空 */
+const previewMarks = shallowRef<Annotation[] | null>(null)
+const selected = shallowRef<Annotation | null>(null)
+
+type Gesture =
+  | { kind: 'draw'; pointer: number; stroke: Stroke }
+  | { kind: 'move'; pointer: number; origin: Annotation; start: Point; changed: boolean }
+  | { kind: 'bend'; pointer: number; changed: boolean; release: () => void }
+const gesture = shallowRef<Gesture | null>(null)
+
+const canUndo = computed(() => cursorIndex.value > 0)
+const canRedo = computed(() => cursorIndex.value < history.value.length - 1)
 const isDrawing = computed(() => !!gesture.value)
-const hasEdits = computed(() => canUndo.value || !!textDraft.value || isDrawing.value)
+const hasEdits = computed(() => cursorIndex.value > 0 || !!textDraft.value || isDrawing.value)
+/** 已画过标注（或有输入中的文字）时，画布需要接收指针事件以支持拖动 */
+const interactive = computed(() => marks.value.length > 0 || !!props.tool)
+const selectedMark = computed<Annotation | null>(() => {
+  const mark = selected.value
+  if (!mark) return null
+  const list = (gesture.value ? previewMarks.value : null) ?? marks.value
+  return list.includes(mark) ? mark : null
+})
+/** 选中箭头的弯曲控制手柄：未弯曲时停在中点，拖开即变贝塞尔曲线 */
+const curveHandle = computed(() => {
+  const mark = selectedMark.value
+  if (!mark || mark.tool !== 'arrow' || props.disabled || gesture.value?.kind === 'draw')
+    return null
+  const { crop } = props
+  const control = mark.control ?? {
+    x: (mark.start.x + mark.end.x) / 2,
+    y: (mark.start.y + mark.end.y) / 2,
+  }
+  return {
+    left: `${((control.x - crop.x) / crop.width) * 100}%`,
+    top: `${((control.y - crop.y) / crop.height) * 100}%`,
+  }
+})
+
 let animation = 0
 let mosaicSource: HTMLCanvasElement | undefined
 
 function paint(ctx: CanvasRenderingContext2D, preview: boolean) {
   ctx.save()
   ctx.translate(-props.crop.x, -props.crop.y)
-  const activeStroke = gesture.value?.stroke
-  const annotations = preview && activeStroke ? [...marks.value, activeStroke] : marks.value
+  const activeStroke = gesture.value?.kind === 'draw' ? gesture.value.stroke : undefined
+  const list = (preview ? previewMarks.value : null) ?? marks.value
+  const annotations = preview && activeStroke ? [...list, activeStroke] : list
   if (props.frame && !mosaicSource && annotations.some(mark => mark.tool === 'mosaic')) {
     mosaicSource = document.createElement('canvas')
     mosaicSource.width = Math.ceil(props.frame.naturalWidth / MOSAIC_BLOCK)
@@ -135,6 +187,9 @@ function paint(ctx: CanvasRenderingContext2D, preview: boolean) {
       )
   }
   drawAnnotations(ctx, annotations, mosaicSource)
+  const outlined = selectedMark.value
+  // 选中描边只在预览时画，导出的 PNG 不带选中框。
+  if (preview && outlined && !activeStroke) drawSelectionOutline(ctx, outlined)
   ctx.restore()
 }
 
@@ -150,26 +205,23 @@ function redraw() {
   })
 }
 
-function add(mark: Annotation) {
-  marks.value = [...marks.value, mark]
-  undone.value = []
+function commitMarks(next: Annotation[]) {
+  previewMarks.value = null
+  history.value = [...history.value.slice(0, cursorIndex.value + 1), next]
+  cursorIndex.value = history.value.length - 1
   redraw()
 }
 
 function undo() {
   commitText()
-  const mark = marks.value[marks.value.length - 1]
-  if (!mark) return
-  marks.value = marks.value.slice(0, -1)
-  undone.value = [...undone.value, mark]
+  if (gesture.value || cursorIndex.value === 0) return
+  cursorIndex.value -= 1
   redraw()
 }
 
 function redo() {
-  const mark = undone.value[undone.value.length - 1]
-  if (!mark) return
-  marks.value = [...marks.value, mark]
-  undone.value = undone.value.slice(0, -1)
+  if (gesture.value || cursorIndex.value >= history.value.length - 1) return
+  cursorIndex.value += 1
   redraw()
 }
 
@@ -181,30 +233,138 @@ function pointAt(e: PointerEvent, bounds: DOMRect): Point {
   }
 }
 
-function start(e: PointerEvent) {
-  const { tool, disabled, crop, color } = props
+function hitTestMark(point: Point): Annotation | null {
+  const list = previewMarks.value ?? marks.value
+  for (let i = list.length - 1; i >= 0; i--) {
+    const mark = list[i]
+    if (mark.tool === 'text') continue
+    if (hitTestAnnotation(mark, point, mark.width / 2 + 6)) return mark
+  }
+  return null
+}
+
+function releasePointer(pointer: number) {
   const layer = canvas.value
-  if (!layer || disabled || !tool || e.button !== 0 || gesture.value) return
-  e.preventDefault()
-  commitText()
-  emit('activate')
+  if (layer?.hasPointerCapture(pointer)) layer.releasePointerCapture(pointer)
+}
+
+function beginMove(hit: Annotation, pointer: number, point: Point) {
+  selected.value = hit
+  gesture.value = { kind: 'move', pointer, origin: hit, start: point, changed: false }
+  previewMarks.value = marks.value
+  redraw()
+}
+
+function applyDraw(active: Extract<Gesture, { kind: 'draw' }>, point: Point) {
+  const stroke = active.stroke
+  if (point.x === stroke.end.x && point.y === stroke.end.y) return
+  stroke.end = point
+  if (stroke.tool === 'pen' || stroke.tool === 'mosaic') stroke.points.push(point)
+  redraw()
+}
+
+function applyMove(active: Extract<Gesture, { kind: 'move' }>, point: Point) {
+  const dx = Math.round(point.x - active.start.x)
+  const dy = Math.round(point.y - active.start.y)
+  if (!dx && !dy) return
+  active.changed = true
+  const moved = translateAnnotation(active.origin, dx, dy)
+  previewMarks.value = marks.value.map(mark => (mark === active.origin ? moved : mark))
+  selected.value = moved
+  redraw()
+}
+
+/** 弯曲箭头：控制点拖离中点即成曲线，拖回中点附近吸附回直线 */
+function applyBend(active: Extract<Gesture, { kind: 'bend' }>, point: Point) {
+  const mark = selected.value
+  if (!mark || mark.tool !== 'arrow') return
+  const bounds = canvas.value?.getBoundingClientRect()
+  const snap = (8 * props.crop.width) / (bounds?.width || props.crop.width)
+  const midX = (mark.start.x + mark.end.x) / 2
+  const midY = (mark.start.y + mark.end.y) / 2
+  const next = cloneAnnotation(mark)
+  if (Math.hypot(point.x - midX, point.y - midY) <= snap) {
+    if (next.control) {
+      next.control = undefined
+      active.changed = true
+    }
+  } else {
+    if (!next.control || Math.hypot(point.x - next.control.x, point.y - next.control.y) > 0.5) {
+      active.changed = true
+    }
+    next.control = point
+  }
+  previewMarks.value = (previewMarks.value ?? marks.value).map(item =>
+    item === mark ? next : item
+  )
+  selected.value = next
+  redraw()
+}
+
+function applyGesture(point: Point) {
+  const active = gesture.value
+  if (!active) return
+  if (active.kind === 'draw') applyDraw(active, point)
+  else if (active.kind === 'move') applyMove(active, point)
+  else applyBend(active, point)
+}
+
+function start(e: PointerEvent) {
+  const { tool, disabled } = props
+  const layer = canvas.value
+  if (!layer || e.button !== 0 || gesture.value || disabled) return
   const bounds = layer.getBoundingClientRect()
   const point = pointAt(e, bounds)
+  if (!tool) {
+    // 空闲模式：按住已画的标记拖动；空白处放行给选区拖拽
+    const hit = hitTestMark(point)
+    if (hit) {
+      e.preventDefault()
+      e.stopPropagation()
+      emit('activate')
+      layer.setPointerCapture(e.pointerId)
+      beginMove(hit, e.pointerId, point)
+    } else if (selected.value) {
+      selected.value = null
+      redraw()
+    }
+    return
+  }
+  e.preventDefault()
+  e.stopPropagation()
+  commitText()
+  emit('activate')
+  const hit = hitTestMark(point)
+  if (hit) {
+    // 工具模式下按在已有标记上优先移动它，画新形状从空白处开始
+    layer.setPointerCapture(e.pointerId)
+    beginMove(hit, e.pointerId, point)
+    return
+  }
+  selected.value = null
   if (tool === 'text') {
     textDraft.value = {
       point,
       bounds,
-      color,
+      color: props.color,
       size: props.textSize,
     }
     nextTick(() => textInput.value?.focus({ preventScroll: true }))
     return
   }
-  const scale = crop.width / bounds.width
+  const scale = props.crop.width / bounds.width
   layer.setPointerCapture(e.pointerId)
   gesture.value = {
+    kind: 'draw',
     pointer: e.pointerId,
-    stroke: { tool, color, width: props.width * scale, start: point, end: point, points: [point] },
+    stroke: {
+      tool,
+      color: props.color,
+      width: props.width * scale,
+      start: point,
+      end: point,
+      points: [point],
+    },
   }
   redraw()
 }
@@ -212,40 +372,94 @@ function start(e: PointerEvent) {
 function move(e: PointerEvent) {
   const layer = canvas.value
   const active = gesture.value
-  if (!layer || active?.pointer !== e.pointerId) return
-  const stroke = active.stroke
+  if (!layer || (active && active.pointer !== e.pointerId)) return
   const point = pointAt(e, layer.getBoundingClientRect())
-  if (point.x === stroke.end.x && point.y === stroke.end.y) return
-  stroke.end = point
-  if (stroke.tool === 'pen' || stroke.tool === 'mosaic') stroke.points.push(point)
-  redraw()
+  if (active) {
+    e.stopPropagation()
+    applyGesture(point)
+    return
+  }
+  // 悬停反馈：工具模式下按到已有标记会优先移动，光标相应提示
+  if (!props.disabled && props.tool) layer.style.cursor = hitTestMark(point) ? 'move' : ''
 }
 
 function end(e: PointerEvent) {
   const active = gesture.value
-  if (active?.pointer !== e.pointerId) return
-  move(e)
-  const { stroke } = active
+  if (!active || active.pointer !== e.pointerId) return
+  const layer = canvas.value
+  if (layer) applyGesture(pointAt(e, layer.getBoundingClientRect()))
   gesture.value = null
-  if (
-    stroke.tool === 'pen' ||
-    stroke.tool === 'mosaic' ||
-    Math.hypot(stroke.end.x - stroke.start.x, stroke.end.y - stroke.start.y) >= 2
-  ) {
-    add(stroke)
+  if (active.kind === 'bend') active.release()
+  else releasePointer(active.pointer)
+  if (active.kind === 'draw') {
+    const { stroke } = active
+    if (
+      stroke.tool === 'pen' ||
+      stroke.tool === 'mosaic' ||
+      Math.hypot(stroke.end.x - stroke.start.x, stroke.end.y - stroke.start.y) >= 2
+    ) {
+      commitMarks([...marks.value, stroke])
+      selected.value = stroke
+    } else {
+      redraw()
+    }
+  } else if (active.changed && previewMarks.value) {
+    commitMarks(previewMarks.value)
   } else {
+    previewMarks.value = null
     redraw()
   }
 }
 
 function abortStroke(e?: PointerEvent) {
   const active = gesture.value
-  if (!active || (e && e.pointerId !== active.pointer)) return false
-  const { pointer } = active
+  if (!active || (e && e.pointerId !== active.pointer)) {
+    // 无手势时（Esc）：先取消选中，再由覆盖窗决定是否退出截图
+    if (!e && !active && selected.value) {
+      selected.value = null
+      redraw()
+      return true
+    }
+    return false
+  }
   gesture.value = null
-  if (canvas.value?.hasPointerCapture(pointer)) canvas.value.releasePointerCapture(pointer)
+  previewMarks.value = null
+  if (active.kind === 'bend') active.release()
+  else releasePointer(active.pointer)
   redraw()
   return true
+}
+
+function startBend(e: PointerEvent) {
+  const handleEl = e.currentTarget as HTMLElement | null
+  const mark = selectedMark.value
+  if (
+    !handleEl ||
+    !mark ||
+    mark.tool !== 'arrow' ||
+    gesture.value ||
+    e.button !== 0 ||
+    props.disabled
+  )
+    return
+  e.preventDefault()
+  handleEl.setPointerCapture(e.pointerId)
+  const pointer = e.pointerId
+  gesture.value = {
+    kind: 'bend',
+    pointer,
+    changed: false,
+    release: () => {
+      if (handleEl.hasPointerCapture(pointer)) handleEl.releasePointerCapture(pointer)
+    },
+  }
+}
+
+function bendMove(e: PointerEvent) {
+  const active = gesture.value
+  const layer = canvas.value
+  if (!active || active.kind !== 'bend' || active.pointer !== e.pointerId || !layer) return
+  applyGesture(pointAt(e, layer.getBoundingClientRect()))
 }
 
 function commitText() {
@@ -255,7 +469,10 @@ function commitText() {
   const text = textValue.value
   textDraft.value = null
   textValue.value = ''
-  if (text.trim()) add({ tool: 'text', point, color, size, text })
+  if (text.trim()) {
+    const mark: Annotation = { tool: 'text', point, color, size, text }
+    commitMarks([...marks.value, mark])
+  }
 }
 
 function onTextKey(e: KeyboardEvent) {
@@ -325,9 +542,38 @@ defineExpose({ canUndo, canRedo, hasEdits, isDrawing, undo, redo, abortStroke, e
   touch-action: none;
 }
 
+/* 已有标注时画布可交互：按住标记拖动移动，空白处事件穿透给选区 */
+.annotation-layer.interactive {
+  pointer-events: auto;
+}
+
 .annotation-layer.drawing {
   cursor: crosshair;
-  pointer-events: auto;
+}
+
+/* 箭头弯曲控制手柄：未弯曲时停在线段中点 */
+.curve-handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  transform: translate(-50%, -50%);
+  border: 1.5px solid var(--accent, #539bf5);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+  cursor: grab;
+  touch-action: none;
+  z-index: 2;
+}
+
+.curve-handle:active {
+  cursor: grabbing;
+}
+
+.curve-handle::before {
+  position: absolute;
+  inset: -5px;
+  content: '';
 }
 
 .capture-text {

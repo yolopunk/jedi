@@ -877,7 +877,8 @@ export default {
     annoUndo: '撤销（Ctrl/⌘+Z）',
     annoRedo: '重做（Ctrl/⌘+Shift+Z）',
     annoClear: '清空标注',
-    textPlaceholder: '输入文字，按 Enter 完成',
+    textPlaceholder: '输入备注',
+    textGuide: '点击添加备注 · Enter 完成 · Shift + Enter 换行 · Esc 取消',
 
     galleryDescription: '灵感、片段与重要瞬间，收进你的截图库。',
     preview: '预览',
@@ -923,11 +924,10 @@ export default {
       height: '已拼 {height} px',
       hint: '进入后在框内滚动页面，画面变化会自动捕获并拼接',
       frameHint: '滚动中 · 已拼 {height} px',
-      frameScrollHint: '在框内滚动页面，自动捕获',
+      frameScrollHint: '在框内缓慢向下滚动',
       matchLost: '未匹配：往回滚一点再继续',
       matchLostShort: '未匹配，回滚一点再继续',
-      instruction:
-        '框内滚动页面 → 自动捕获拼接（右侧实时预览）→ 完成生成长图 · 滚太快未匹配时回滚即可恢复',
+      instruction: '每次滚动保留一部分上屏内容，确认预览已更新后继续。漏拍时点击补拍。',
       failed: '截长图失败：{message}',
     },
 

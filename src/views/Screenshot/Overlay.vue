@@ -87,7 +87,7 @@
       <span class="scroll-corner tr" aria-hidden="true"></span>
       <span class="scroll-corner bl" aria-hidden="true"></span>
       <span class="scroll-corner br" aria-hidden="true"></span>
-      <span class="scroll-hint" :class="{ flipped: badgeFlipped }">{{ t('screenshot.scrolling.frameScrollHint') }}</span>
+      <span v-if="scrollMatchOk" class="scroll-hint" :class="{ flipped: badgeFlipped }">{{ t('screenshot.scrolling.frameScrollHint') }}</span>
 
       <!-- 匹配失败提示：滚太快或选区含固定元素，回滚一点即可恢复 -->
       <span v-if="!scrollMatchOk" class="match-lost" :class="{ flipped: badgeFlipped }">
@@ -96,9 +96,9 @@
 
       <!-- NEG 预览条：累积长图实时预览，贴在取景框右侧 -->
       <div v-if="scrollThumb" class="neg-strip" :class="{ 'flip-x': negFlipped }">
-        <span class="neg-label">NEG {{ String(scrollFrameCount).padStart(2, '0') }}</span>
+        <span class="neg-label">{{ t('screenshot.scrolling.frames', { count: scrollFrameCount }) }}</span>
         <div class="neg-frame">
-          <img :src="scrollThumb" alt="" draggable="false" />
+          <img :src="scrollThumb" @load="followPreview" alt="" draggable="false" />
         </div>
       </div>
     </div>
@@ -176,12 +176,17 @@
         <label v-if="annotationTool === 'text'" class="annotation-size">
           {{ t('screenshot.annoFontSize') }}
           <input v-model.number="annotationTextSize" type="range" min="14" max="54" step="2" />
+          <output>{{ annotationTextSize }} px</output>
         </label>
         <label v-else class="annotation-size">
           {{ t(annotationTool === 'mosaic' ? 'screenshot.brushSize' : 'screenshot.annoWidth') }}
           <input v-model.number="annotationWidth" type="range" min="2" max="12" />
         </label>
       </div>
+    </div>
+
+    <div v-if="mode === 'select' && annotationTool === 'text' && selection" class="hint text-guide">
+      {{ t('screenshot.textGuide') }}
     </div>
 
     <!-- 底部提示（无选区时） -->
@@ -308,6 +313,11 @@ let flashTimer: number | null = null
 const mode = ref<'select' | 'record' | 'scroll'>('select')
 const scrollFrameCount = ref(1)
 const scrollStitchedHeight = ref(0)
+function followPreview(event: Event) {
+  const preview = (event.target as HTMLImageElement).parentElement
+  if (preview) preview.scrollTop = preview.scrollHeight
+}
+
 const scrollThumb = ref('')
 const scrollMatchOk = ref(true)
 const recordElapsedMs = ref(0)
@@ -915,6 +925,8 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.hint.text-guide { max-width: 95vw; white-space: normal; text-align: center; }
+
 .overlay-root {
   position: fixed;
   inset: 0;
@@ -1087,14 +1099,17 @@ onUnmounted(() => {
 }
 
 .neg-label {
-  font: 500 9px var(--jedi-font-mono, monospace);
-  letter-spacing: 0.1em;
-  color: var(--text-muted);
+  align-self: center;
+  padding: 3px 8px;
+  border-radius: 12px;
+  font-size: 11px;
+  color: white;
+  background: #171b24e6;
 }
 
 .neg-frame {
   position: relative;
-  max-height: 420px;
+  max-height: min(420px, 65vh);
   border-radius: 5px;
   background: #fff;
   border: 1px solid var(--border);

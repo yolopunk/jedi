@@ -887,7 +887,8 @@ export default {
     annoUndo: 'Undo (Ctrl/⌘+Z)',
     annoRedo: 'Redo (Ctrl/⌘+Shift+Z)',
     annoClear: 'Clear annotations',
-    textPlaceholder: 'Type text, press Enter',
+    textPlaceholder: 'Add a note',
+    textGuide: 'Click to add a note · Enter to apply · Shift + Enter for a new line · Esc to cancel',
 
     galleryDescription: 'A home for your ideas, snippets and captured moments.',
     preview: 'Preview',
@@ -936,11 +937,10 @@ export default {
       height: '{height} px stitched',
       hint: 'Scroll the page inside the frame — changes are captured and stitched automatically',
       frameHint: 'Scrolling · {height} px stitched',
-      frameScrollHint: 'Scroll inside the frame — auto capture',
+      frameScrollHint: 'Scroll down slowly inside the frame',
       matchLost: 'No match — scroll back a little, then continue',
       matchLostShort: 'no match, scroll back',
-      instruction:
-        'Scroll inside the frame → auto capture & stitch (live preview on the right) → Done to save · If unmatched, scroll back to recover',
+      instruction: 'Keep part of the previous screen visible. Wait for the preview to update before scrolling again.',
       failed: 'Long capture failed: {message}',
     },
 

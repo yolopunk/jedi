@@ -936,6 +936,7 @@ export default {
       action: '录视频',
       recording: '录制中',
       stop: '停止',
+      paused: '已暂停',
       pause: '暂停',
       resume: '继续',
       maxDuration: '最长录制 10 分钟，到时自动停止',

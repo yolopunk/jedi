@@ -949,6 +949,7 @@ export default {
       action: 'Record video',
       recording: 'Recording',
       stop: 'Stop',
+      paused: 'Paused',
       pause: 'Pause',
       resume: 'Resume',
       maxDuration: 'Records up to 10 minutes, then stops automatically',

@@ -27,7 +27,7 @@
     <div v-else-if="mode === 'record'" class="ctrl-bar" role="toolbar" :aria-label="t('screenshot.record.recording')">
       <span class="rec-indicator" :title="t('screenshot.record.maxDuration')">
         <span class="rec-dot" :class="{ paused: paused }" aria-hidden="true"></span>
-        <span class="rec-label">{{ paused ? 'PAUSE' : 'REC' }}</span>
+        <span class="rec-label">{{ paused ? t('screenshot.record.paused') : 'REC' }}</span>
         <span class="rec-elapsed">{{ elapsedLabel }}</span>
       </span>
       <button class="cb-btn cb-tonal" type="button" :disabled="working" @click="togglePause">
@@ -46,7 +46,7 @@
 
 <script setup lang="ts">
 import { mdiPauseCircleOutline, mdiPlayCircleOutline, mdiStopCircleOutline } from '@mdi/js'
-import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -161,11 +161,24 @@ async function cancel() {
   }
 }
 
+function updateClock() {
+  elapsedMs.value = Math.max(0, (pauseAnchor || Date.now()) - recordStartAt - pausedMs)
+  void emit('region-record-clock', { elapsedMs: elapsedMs.value, paused: paused.value }).catch(console.warn)
+}
+
 async function togglePause() {
   if (mode.value !== 'record' || working.value) return
   if (isDuplicateAction('pause')) return
   try {
     paused.value = await toggleRegionRecordPause()
+    const now = Date.now()
+    if (paused.value) {
+      pauseAnchor = now
+    } else if (pauseAnchor) {
+      pausedMs += now - pauseAnchor
+      pauseAnchor = 0
+    }
+    updateClock()
   } catch (err) {
     showError(t('screenshot.record.failed', { message: String(err) }))
   }
@@ -223,17 +236,11 @@ async function initFromBackend() {
       // 用后端起始时刻对表，避免窗口复用导致计时漂移
       recordStartAt = info.startedAtMs > 0 ? info.startedAtMs : Date.now()
       pausedMs = 0
-      pauseAnchor = 0
+      pauseAnchor = paused.value ? Date.now() : 0
+      updateClock()
       tickTimer = window.setInterval(() => {
-        const now = Date.now()
-        // 有效录制时长 = 墙钟时长 - 暂停累计（与后端视频时间轴一致）
-        if (paused.value) {
-          if (pauseAnchor === 0) pauseAnchor = now
-        } else if (pauseAnchor > 0) {
-          pausedMs += now - pauseAnchor
-          pauseAnchor = 0
-        }
-        elapsedMs.value = Math.max(0, now - recordStartAt - pausedMs)
+        if (paused.value) return
+        updateClock()
         if (!autoStopFired && maxDurationMs > 0 && elapsedMs.value >= maxDurationMs) {
           // 到达最长时长：由这里触发 stop 命令统一收尾（后端只兜底停线程）
           autoStopFired = true

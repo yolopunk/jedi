@@ -73,7 +73,7 @@
     <!-- Windows 录屏改用独立的原生边框，其他平台继续在这里绘制。 -->
     <div v-if="mode === 'record' && selection" class="record-frame" :style="selectionStyle">
       <div class="rec-badge" :class="{ flipped: badgeFlipped }">
-        <span class="rec-dot"></span>REC {{ recordElapsedLabel }}
+        <span class="rec-dot" :class="{ paused: recordPaused }"></span>{{ recordPaused ? t('screenshot.record.paused') : 'REC' }} {{ recordElapsedLabel }}
       </div>
     </div>
 
@@ -321,8 +321,7 @@ function followPreview(event: Event) {
 const scrollThumb = ref('')
 const scrollMatchOk = ref(true)
 const recordElapsedMs = ref(0)
-let recordStartAt = 0
-let recordTimer: number | null = null
+const recordPaused = ref(false)
 
 const recordElapsedLabel = computed(() => {
   const total = Math.floor(recordElapsedMs.value / 1000)
@@ -430,6 +429,7 @@ const negFlipped = computed(() => {
 })
 
 let unlistenScrollFrame: UnlistenFn | undefined
+let unlistenClock: UnlistenFn | undefined
 let unlistenRecordFinished: UnlistenFn | undefined
 let unlistenSelection: UnlistenFn | undefined
 let loupeAnimation = 0
@@ -671,16 +671,11 @@ async function startRecording() {
   busy.value = true
   const rect = selection.value
   mode.value = 'record'
-  recordStartAt = Date.now()
+  recordPaused.value = false
   recordElapsedMs.value = 0
-  if (recordTimer) window.clearInterval(recordTimer)
-  recordTimer = window.setInterval(() => {
-    recordElapsedMs.value = Date.now() - recordStartAt
-  }, 250)
   try {
     const info = await startRegionRecord(monitorIndex, rect)
     selection.value = { ...rect, width: info.width, height: info.height }
-    recordStartAt = info.startedAtMs
     busy.value = false
   } catch (err) {
     stopRecordUi()
@@ -689,10 +684,6 @@ async function startRecording() {
 }
 
 function stopRecordUi() {
-  if (recordTimer) {
-    window.clearInterval(recordTimer)
-    recordTimer = null
-  }
   mode.value = 'select'
   busy.value = false
 }
@@ -877,6 +868,15 @@ onMounted(async () => {
     /* 事件监听失败不影响框选 */
   }
   try {
+    unlistenClock = await listen<{ elapsedMs: number; paused: boolean }>('region-record-clock', event => {
+      if (mode.value !== 'record') return
+      recordElapsedMs.value = event.payload.elapsedMs
+      recordPaused.value = event.payload.paused
+    })
+  } catch (err) {
+    console.warn(err)
+  }
+  try {
     // 录屏失败：悬浮条可能已在关闭中，覆盖窗兜底展示错误
     unlistenRecordFinished = await listen<{ ok: boolean; message?: string }>(
       'record-finished',
@@ -920,7 +920,7 @@ onUnmounted(() => {
   cancelAnimationFrame(loupeAnimation)
   if (errorTimer) window.clearTimeout(errorTimer)
   if (flashTimer) window.clearTimeout(flashTimer)
-  if (recordTimer) window.clearInterval(recordTimer)
+  unlistenClock?.()
 })
 </script>
 
@@ -1173,6 +1173,12 @@ onUnmounted(() => {
 .rec-badge.flipped {
   top: 7px;
   right: 7px;
+}
+
+.rec-dot.paused {
+  animation: none;
+  background: #ffc45b;
+  box-shadow: none;
 }
 
 .rec-dot {

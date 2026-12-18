@@ -409,31 +409,26 @@ fn record_thread(
   let failed = outcome.is_err();
   // 结果先入槽：收尾方（stop 命令 / 自动清理）拿到完成信号后总能读到结果。
   *result.lock().unwrap() = Some(outcome.clone());
-  // 通知走独立线程：emit_to 在 tauri tracing 下可能阻塞等主线程执行脚本，
-  // 绝不能挡住本线程的完成信号——否则停止命令限时等待超时、会话窗口
-  // 残留在屏上、快捷键从此失灵（0.10.4 实测「录屏后 F1 没反应」路径）。
-  let notify_app = app.clone();
-  std::thread::spawn(move || match &outcome {
-    Ok(path) => {
-      let _ = notify_app.emit_to(
-        TOOLBAR_LABEL,
-        "record-finished",
-        &serde_json::json!({ "ok": true, "path": path }),
-      );
-    }
-    Err(message) => {
-      let _ = notify_app.emit_to(
-        TOOLBAR_LABEL,
-        "record-finished",
-        &serde_json::json!({ "ok": false, "message": message }),
-      );
+  // 手动停止会立即销毁工具条，成功由 finish_record 通知主窗口。
+  // 仅后台自行失败时提示工具条，通知线程不能阻塞完成信号。
+  if let Err(message) = outcome {
+    let notify_app = app.clone();
+    let notify_stop = stop.clone();
+    std::thread::spawn(move || {
+      if !notify_stop.load(Ordering::Acquire) {
+        let _ = notify_app.emit_to(
+          TOOLBAR_LABEL,
+          "record-finished",
+          &serde_json::json!({ "ok": false, "message": message }),
+        );
+      }
       let _ = notify_app.emit_to(
         "main",
         "screenshot-notice",
         &vec!["record_failed".to_string()],
       );
-    }
-  });
+    });
+  }
   // 完成信号在结果入槽之后发出：finish 只限时等这个信号，随后读结果槽。
   let _ = done.send(());
   if !stop.load(Ordering::Acquire) {

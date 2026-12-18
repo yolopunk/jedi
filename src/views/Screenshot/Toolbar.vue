@@ -161,7 +161,25 @@ async function cancel() {
   }
 }
 
+function stopClock() {
+  if (tickTimer !== null) window.clearInterval(tickTimer)
+  tickTimer = null
+}
+
+function startClock() {
+  tickTimer = window.setInterval(() => {
+    if (paused.value) return
+    updateClock()
+    if (!autoStopFired && maxDurationMs > 0 && elapsedMs.value >= maxDurationMs) {
+      // 到达最长时长：由这里触发 stop 命令统一收尾（后端只兜底停线程）
+      autoStopFired = true
+      stop()
+    }
+  }, 250)
+}
+
 function updateClock() {
+  if (stopping) return
   elapsedMs.value = Math.max(0, (pauseAnchor || Date.now()) - recordStartAt - pausedMs)
   void emit('region-record-clock', { elapsedMs: elapsedMs.value, paused: paused.value }).catch(console.warn)
 }
@@ -187,12 +205,14 @@ async function togglePause() {
 async function stop() {
   if (mode.value !== 'record' || working.value || stopping) return
   stopping = true
+  stopClock()
   working.value = true
   try {
     await stopRegionRecord()
     window.setTimeout(closeSelf, 1500)
   } catch (err) {
     stopping = false
+    startClock()
     working.value = false
     showError(t('screenshot.record.failed', { message: String(err) }))
   }
@@ -228,25 +248,14 @@ async function initFromBackend() {
     stopping = false
     autoStopFired = false
     working.value = false
-    if (tickTimer) {
-      window.clearInterval(tickTimer)
-      tickTimer = null
-    }
+    stopClock()
     if (info.mode === 'record') {
       // 用后端起始时刻对表，避免窗口复用导致计时漂移
       recordStartAt = info.startedAtMs > 0 ? info.startedAtMs : Date.now()
       pausedMs = 0
       pauseAnchor = paused.value ? Date.now() : 0
       updateClock()
-      tickTimer = window.setInterval(() => {
-        if (paused.value) return
-        updateClock()
-        if (!autoStopFired && maxDurationMs > 0 && elapsedMs.value >= maxDurationMs) {
-          // 到达最长时长：由这里触发 stop 命令统一收尾（后端只兜底停线程）
-          autoStopFired = true
-          stop()
-        }
-      }, 250)
+      startClock()
     } else {
       elapsedMs.value = 0
     }
@@ -285,7 +294,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeyDown)
-  if (tickTimer) window.clearInterval(tickTimer)
+  stopClock()
   if (errorTimer) window.clearTimeout(errorTimer)
   for (const unlisten of unlisteners) unlisten()
 })

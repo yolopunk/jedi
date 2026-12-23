@@ -209,6 +209,8 @@
                 ×
               </button>
             </div>
+            <button v-for="task in screenshotTasks" :key="task" type="button" class="image-task"
+              @click="appendImageTask(t('screenshot.' + task))">{{ t('screenshot.' + task) }}</button>
           </div>
 
           <!-- 统一胶囊容器 -->
@@ -442,6 +444,17 @@ const modelsDevStore = useModelsDevStore()
 const providerConfigStore = useProviderConfigStore()
 
 // UI State
+const screenshotTasks = [
+  'explainError',
+  'extractCode',
+  'translateImage',
+  'toMarkdown',
+  'extractTable',
+]
+function appendImageTask(task: string) {
+  inputText.value = [inputText.value.trimEnd(), task].filter(Boolean).join('\n')
+  nextTick(() => inputRef.value?.focus())
+}
 const inputText = ref('')
 const messagesContainer = ref<HTMLElement | null>(null)
 const inputRef = ref<HTMLTextAreaElement | null>(null)

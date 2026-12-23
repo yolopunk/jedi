@@ -1,5 +1,14 @@
 export type Point = { x: number; y: number }
-export type AnnotationTool = 'rect' | 'ellipse' | 'arrow' | 'line' | 'pen' | 'mosaic' | 'text'
+export type AnnotationTool =
+  | 'rect'
+  | 'ellipse'
+  | 'arrow'
+  | 'line'
+  | 'pen'
+  | 'mosaic'
+  | 'text'
+  | 'number'
+  | 'spotlight'
 
 export interface Stroke {
   tool: Exclude<AnnotationTool, 'text'>
@@ -9,6 +18,7 @@ export interface Stroke {
   end: Point
   points: Point[]
   /** 箭头的二次贝塞尔控制点；缺省时为直线 */
+  number?: number
   control?: Point
 }
 
@@ -106,7 +116,9 @@ function distToPath(point: Point, path: Point[]): number {
 /** 命中测试：仅在标记描边附近视为命中（形状不填充），tolerance 为帧像素 */
 export function hitTestAnnotation(mark: Annotation, point: Point, tolerance: number): boolean {
   if (mark.tool === 'text') return false
-  if (mark.tool === 'rect') {
+  if (mark.tool === 'number')
+    return Math.hypot(point.x - mark.start.x, point.y - mark.start.y) <= mark.width * 4
+  if (mark.tool === 'rect' || mark.tool === 'spotlight') {
     const left = Math.min(mark.start.x, mark.end.x)
     const right = Math.max(mark.start.x, mark.end.x)
     const top = Math.min(mark.start.y, mark.end.y)
@@ -152,7 +164,7 @@ export function cloneAnnotation(mark: Stroke): Stroke
 export function cloneAnnotation(mark: TextMark): TextMark
 export function cloneAnnotation(mark: Annotation): Annotation
 export function cloneAnnotation(mark: Annotation): Annotation {
-  if (mark.tool === 'text') return { ...mark }
+  if (mark.tool === 'text') return { ...mark, point: { ...mark.point } }
   return {
     ...mark,
     start: { ...mark.start },
@@ -202,7 +214,9 @@ export function drawSelectionOutline(ctx: CanvasRenderingContext2D, mark: Annota
       width + 6,
       lines.length * mark.size * TEXT_LINE_HEIGHT + 6
     )
-  } else if (mark.tool === 'rect') {
+  } else if (mark.tool === 'number') {
+    ctx.arc(mark.start.x, mark.start.y, mark.width * 4 + 3, 0, Math.PI * 2)
+  } else if (mark.tool === 'rect' || mark.tool === 'spotlight') {
     const dx = mark.end.x - mark.start.x
     const dy = mark.end.y - mark.start.y
     ctx.rect(mark.start.x, mark.start.y, dx, dy)
@@ -267,6 +281,23 @@ export function drawAnnotations(
   annotations: Annotation[],
   mosaicSource: HTMLCanvasElement | undefined
 ) {
+  // Clip once per aperture so overlapping highlights stay bright.
+  if (annotations.some(mark => mark.tool === 'spotlight')) {
+    ctx.save()
+    const { e, f } = ctx.getTransform()
+    const x = -e,
+      y = -f
+    for (const mark of annotations) {
+      if (mark.tool !== 'spotlight') continue
+      ctx.beginPath()
+      ctx.rect(x, y, ctx.canvas.width, ctx.canvas.height)
+      ctx.rect(mark.start.x, mark.start.y, mark.end.x - mark.start.x, mark.end.y - mark.start.y)
+      ctx.clip('evenodd')
+    }
+    ctx.fillStyle = 'rgba(0,0,0,.55)'
+    ctx.fillRect(x, y, ctx.canvas.width, ctx.canvas.height)
+    ctx.restore()
+  }
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
   ctx.textBaseline = 'top'
@@ -290,6 +321,24 @@ export function drawAnnotations(
     const dy = end.y - start.y
     ctx.beginPath()
     switch (mark.tool) {
+      case 'number':
+        ctx.save()
+        ctx.arc(start.x, start.y, mark.width * 4, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.strokeStyle = '#fff'
+        ctx.lineWidth = 1.5
+        ctx.stroke()
+        ctx.fillStyle = ['#ffffff', '#ffba27', '#34d399', '#38bdf8'].includes(mark.color)
+          ? '#17191f'
+          : '#fff'
+        ctx.font = 'bold ' + mark.width * 4.5 + 'px sans-serif'
+        ctx.textBaseline = 'middle'
+        ctx.textAlign = 'center'
+        ctx.fillText(String(mark.number), start.x, start.y, mark.width * 7)
+        ctx.restore()
+        continue
+      case 'spotlight':
+        continue
       case 'rect':
         ctx.rect(start.x, start.y, dx, dy)
         break

@@ -23,6 +23,7 @@
             {{ t('screenshot.start') }}
             <span v-for="part in hotkeyParts" :key="part" class="kbd-chip">{{ part }}</span>
           </v-btn>
+          <button class="select-toggle" :disabled="settingKeys" :aria-pressed="pinKeys" :class="{ active: pinKeys }" :title="t('screenshot.pinKeys')" @click="togglePinKeys">{{ pinKeys ? '✓ ' : '' }}F3 · {{ t('screenshot.pinPreview') }}</button>
           <v-btn class="import-button" rounded="lg" size="large" variant="outlined" :loading="importing" @click="importImage">{{ t('screenshot.import') }}</v-btn>
         </div>
       </header>
@@ -54,6 +55,7 @@
             </button>
           </div>
 
+          <input v-model="searchName" type="search" class="shot-search" :aria-label="t('screenshot.searchName')" :placeholder="t('screenshot.searchName')" />
           <div class="gallery-controls">
             <label class="density-control">
               <v-icon :icon="mdiImageSizeSelectLarge" size="15" aria-hidden="true" />
@@ -333,6 +335,7 @@ import {
   pinScreenshotFile,
   type ScreenshotItem,
   screenshotBegin,
+  setPinKeys,
 } from '@/api/screenshot'
 import { useScreenshotHotkey } from '@/composables/useScreenshotHotkey'
 import BeautifyEditor from './BeautifyEditor.vue'
@@ -376,10 +379,10 @@ const groups = computed(() => {
 
 // ---- 类型与筛选 ----
 
-/** 条目类型：长图按文件名前缀（Scroll_）识别 */
+/** 条目类型：长图按文件名前缀（兼容旧版 Scroll_）识别 */
 function kindOf(item: ScreenshotItem): Exclude<FilterKind, 'all'> {
   if (item.kind === 'video') return 'video'
-  if (item.name.startsWith('Scroll_')) return 'long'
+  if (/^(?:Jedi_)?Scroll_/.test(item.name)) return 'long'
   return 'image'
 }
 
@@ -403,14 +406,16 @@ const filterOptions = computed(() => [
   },
 ])
 
+const searchName = ref('')
 const visibleGroups = computed(() =>
   groups.value
     .map(group => ({
       ...group,
-      items:
-        filterKind.value === 'all'
-          ? group.items
-          : group.items.filter(item => kindOf(item) === filterKind.value),
+      items: group.items.filter(
+        item =>
+          (filterKind.value === 'all' || kindOf(item) === filterKind.value) &&
+          item.name.toLowerCase().includes(searchName.value.trim().toLowerCase())
+      ),
     }))
     .filter(group => group.items.length > 0)
 )
@@ -658,6 +663,20 @@ const capturing = ref(false)
 const importing = ref(false)
 const loading = ref(false)
 const error = ref('')
+const pinKeys = ref(localStorage.getItem('jedi.pinKeys') === 'on')
+const settingKeys = ref(false)
+async function togglePinKeys() {
+  settingKeys.value = true
+  try {
+    await setPinKeys(!pinKeys.value)
+    pinKeys.value = !pinKeys.value
+    localStorage.setItem('jedi.pinKeys', pinKeys.value ? 'on' : 'off')
+  } catch (err) {
+    error.value = String(err)
+  } finally {
+    settingKeys.value = false
+  }
+}
 
 /** 后端警告码（拼接降级、录屏失败等）映射为可见提示 */
 function showNoticeCodes(codes: unknown) {
@@ -676,7 +695,8 @@ async function openCapturedOcr(event: Event) {
   if (item) {
     selected.value = item
     await Promise.resolve()
-    showOcr.value = true
+    beautifying.value = event.type === 'jedi-screenshot-edit'
+    showOcr.value = !beautifying.value
   }
 }
 
@@ -828,6 +848,7 @@ onMounted(async () => {
   window.addEventListener('focus', loadRecent)
   window.addEventListener('keydown', onGlobalKeyDown)
   window.addEventListener('jedi-screenshot-ocr', openCapturedOcr)
+  window.addEventListener('jedi-screenshot-edit', openCapturedOcr)
   try {
     const stop = await listen<string>('screenshot-saved', event => {
       onScreenshotSaved(event.payload)
@@ -853,10 +874,21 @@ onUnmounted(() => {
   window.removeEventListener('focus', loadRecent)
   window.removeEventListener('keydown', onGlobalKeyDown)
   window.removeEventListener('jedi-screenshot-ocr', openCapturedOcr)
+  window.removeEventListener('jedi-screenshot-edit', openCapturedOcr)
 })
 </script>
 
 <style scoped>
+.shot-search {
+  width: 135px;
+  min-width: 80px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text);
+  font-size: 12px;
+}
+
 .screenshot-page {
   position: relative;
   height: 100%;
@@ -885,7 +917,7 @@ h1, h2, h3, p { margin: 0; }
 .pill-dot { width: 12px; height: 12px; border-radius: 3px; background: var(--accent); }
 h1 { margin-top: 12px; font-size: clamp(26px, 2.6vw, 30px); font-weight: 700; letter-spacing: -0.02em; line-height: 1.16; }
 .heading p { max-width: 520px; margin-top: 8px; color: var(--text-muted); font-size: 12.5px; line-height: 1.7; }
-.capture-actions { display: flex; gap: 8px; flex-shrink: 0; padding-top: 4px; }
+.capture-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex-shrink: 0; padding-top: 4px; }
 .capture-button { min-width: 132px; }
 .kbd-chip {
   margin-left: 4px;
@@ -907,7 +939,8 @@ h1 { margin-top: 12px; font-size: clamp(26px, 2.6vw, 30px); font-weight: 700; le
   display: flex;
   align-items: center;
   gap: 14px;
-  height: 58px;
+  min-height: 58px;
+  flex-wrap: wrap;
   margin-top: 20px;
   padding: 0 14px 0 16px;
   border: 1px solid var(--border);

@@ -171,6 +171,7 @@ pub struct ScrollStatus {
 /// 全局会话状态；同一时刻只允许一轮截图。
 pub struct ScreenshotState {
   session: Mutex<Option<CaptureSession>>,
+  pin_keys: Mutex<bool>,
   /// 防止全局快捷键在抓帧或保存对话框期间拆除当前会话。
   pub(crate) capture_operation: tokio::sync::Mutex<()>,
   /// 输出或实时模式初始化期间拒绝其它屏幕的取消；不阻止覆盖窗初始化失败时取消。
@@ -186,6 +187,7 @@ impl Default for ScreenshotState {
   fn default() -> Self {
     Self {
       session: Mutex::new(None),
+      pin_keys: Mutex::new(false),
       capture_operation: tokio::sync::Mutex::new(()),
       capture_output: tokio::sync::Mutex::new(()),
       scroll: Mutex::new(None),
@@ -233,9 +235,9 @@ pub fn clamp_crop_rect(
   (x, y, w, h)
 }
 
-pub(crate) fn timestamped_filename(ext: &str) -> String {
+pub(crate) fn timestamped_filename(kind: &str, ext: &str) -> String {
   let now = chrono::Local::now();
-  format!("Jedi_{}.{}", now.format("%Y%m%d_%H%M%S%3f"), ext)
+  format!("Jedi_{kind}{}.{}", now.format("%Y%m%d_%H%M%S%3f"), ext)
 }
 
 /// 把图片缩到指定宽度的小 PNG data URL。
@@ -395,6 +397,201 @@ pub(crate) async fn spawn_pin_window(
   Ok(())
 }
 
+fn toggle_pins(app: &AppHandle, reset_only: bool) {
+  let pins: Vec<_> = app
+    .webview_windows()
+    .into_values()
+    .filter(|w| w.label().starts_with(PIN_LABEL_PREFIX) && w.label() != PREVIEW_LABEL)
+    .collect();
+  let hide = !reset_only && pins.iter().any(|w| w.is_visible().unwrap_or(false));
+  for pin in pins {
+    let _ = pin.set_ignore_cursor_events(false);
+    if hide {
+      let _ = pin.hide();
+    } else {
+      let _ = pin.show();
+    }
+  }
+}
+
+async fn pin_clipboard(app: AppHandle) -> Result<(), String> {
+  use tauri_plugin_clipboard_manager::ClipboardExt;
+  let reader = app.clone();
+  let path = screenshots_dir(&app)?.join(timestamped_filename("Clipboard_", "png"));
+  let dest = path.clone();
+  tauri::async_runtime::spawn_blocking(move || {
+    let image = reader.clipboard().read_image().map_err(|e| e.to_string())?;
+    image::save_buffer(
+      &dest,
+      image.rgba(),
+      image.width(),
+      image.height(),
+      image::ColorType::Rgba8,
+    )
+    .map_err(|e| e.to_string())
+  })
+  .await
+  .map_err(|e| e.to_string())?
+  .map_err(|e| e.to_string())?;
+  let _ = app.emit_to("main", "screenshot-saved", path.to_string_lossy());
+  spawn_pin_window(&app, &path.to_string_lossy(), None).await
+}
+
+#[tauri::command]
+pub fn screenshot_pin_keys(app: AppHandle, enabled: bool) -> Result<(), String> {
+  use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+  let state = app.state::<ScreenshotState>();
+  let mut active = state.pin_keys.lock().unwrap();
+  if *active == enabled {
+    return Ok(());
+  }
+  let keys = app.global_shortcut();
+  if enabled {
+    if keys.is_registered("F3") || keys.is_registered("Ctrl+F3") {
+      return Err("F3 / Ctrl+F3 already in use".into());
+    }
+    keys
+      .on_shortcut("F3", |app, _, event| {
+        if event.state == ShortcutState::Pressed {
+          let app = app.clone();
+          tauri::async_runtime::spawn(async move {
+            if let Err(err) = pin_clipboard(app.clone()).await {
+              let _ = app.emit_to("main", "screenshot-notice", vec![err]);
+            }
+          });
+        }
+      })
+      .map_err(|e| e.to_string())?;
+    if let Err(e) = keys.on_shortcut("Ctrl+F3", |app, _, event| {
+      if event.state == ShortcutState::Pressed {
+        toggle_pins(app, false);
+      }
+    }) {
+      let _ = keys.unregister("F3");
+      return Err(e.to_string());
+    }
+  } else {
+    keys.unregister("F3").map_err(|e| e.to_string())?;
+    keys.unregister("Ctrl+F3").map_err(|e| e.to_string())?;
+    toggle_pins(&app, true);
+  }
+  *active = enabled;
+  Ok(())
+}
+
+#[tauri::command]
+pub fn screenshot_pin_passthrough(
+  app: AppHandle,
+  window: tauri::WebviewWindow,
+) -> Result<(), String> {
+  if !window.label().starts_with(PIN_LABEL_PREFIX)
+    || window.label() == PREVIEW_LABEL
+    || !*app.state::<ScreenshotState>().pin_keys.lock().unwrap()
+  {
+    return Err("Enable F3 / Ctrl+F3 first".into());
+  }
+  window
+    .set_ignore_cursor_events(true)
+    .map_err(|e| e.to_string())
+}
+
+const PREVIEW_LABEL: &str = "screenshot-pin-preview";
+
+fn dismiss_preview(app: &AppHandle) {
+  if let Some(window) = app.get_webview_window(PREVIEW_LABEL) {
+    let _ = window.destroy();
+  }
+}
+
+fn show_preview(app: &AppHandle, path: String) {
+  dismiss_preview(app);
+  let state = app.state::<ScreenshotState>();
+  state
+    .pin_paths
+    .lock()
+    .unwrap()
+    .insert(PREVIEW_LABEL.into(), path);
+  let result =
+    WebviewWindowBuilder::new(app, PREVIEW_LABEL, WebviewUrl::App("screenshot-pin".into()))
+      .title("Jedi")
+      .visible(false)
+      .focused(false)
+      .decorations(false)
+      .resizable(false)
+      .skip_taskbar(true)
+      .always_on_top(true)
+      .shadow(false)
+      .transparent(true)
+      .inner_size(264., 192.)
+      .build();
+  let Ok(window) = result else {
+    state.pin_paths.lock().unwrap().remove(PREVIEW_LABEL);
+    return;
+  };
+  if let Ok(Some(monitor)) = app
+    .cursor_position()
+    .and_then(|p| app.monitor_from_point(p.x, p.y))
+  {
+    let area = monitor.work_area();
+    let scale = monitor.scale_factor();
+    let _ = window.set_position(PhysicalPosition::new(
+      area.position.x + (area.size.width as i32 - (280. * scale) as i32).max(0),
+      area.position.y + (area.size.height as i32 - (208. * scale) as i32).max(0),
+    ));
+    let _ = window.set_size(tauri::LogicalSize::new(264., 192.));
+  }
+  let _ = window.show();
+}
+
+// Only archived PNGs can be exported. Native drag must run on the UI thread.
+#[tauri::command]
+pub fn screenshot_export_file(
+  app: AppHandle,
+  window: tauri::WebviewWindow,
+  path: String,
+  save: bool,
+) -> Result<(), String> {
+  let file = fs::canonicalize(path).map_err(|e| e.to_string())?;
+  let dir = fs::canonicalize(screenshots_dir(&app)?).map_err(|e| e.to_string())?;
+  if file.parent() != Some(dir.as_path())
+    || !file.is_file()
+    || file.extension().and_then(|s| s.to_str()) != Some("png")
+  {
+    return Err("Invalid screenshot".into());
+  }
+  if save {
+    use tauri_plugin_dialog::DialogExt;
+    app
+      .dialog()
+      .file()
+      .add_filter("PNG", &["png"])
+      .set_file_name(timestamped_filename("", "png"))
+      .save_file(move |target| {
+        if let Some(Ok(dest)) = target.map(|p| p.into_path()) {
+          if fs::canonicalize(&dest).ok().as_ref() != Some(&file) {
+            if let Err(err) = fs::copy(file, dest) {
+              let _ = window.emit("export-error", err.to_string());
+            }
+          }
+        }
+      });
+    return Ok(());
+  }
+  #[cfg(target_os = "linux")]
+  let window = window.gtk_window().map_err(|e| e.to_string())?;
+  drag::start_drag(
+    &window,
+    drag::DragItem::Files(vec![file]),
+    drag::Image::Raw(include_bytes!("../../icons/32x32.png").to_vec()),
+    |_, _| {},
+    drag::Options {
+      mode: drag::DragMode::Copy,
+      ..Default::default()
+    },
+  )
+  .map_err(|e| e.to_string())
+}
+
 /// 拆除会话：关闭所有覆盖窗口并删除冻结帧临时文件。
 /// 用 destroy 而非 close：close 会走 CloseRequested（主窗口的托盘逻辑），
 /// 辅助窗一旦被拦截成 hide，同名窗口残留会让下一轮截图的建窗失败。
@@ -408,6 +605,7 @@ fn teardown(app: &AppHandle, session: CaptureSession) {
 
 /// 捕获全部显示器并弹出覆盖窗口。命令、托盘与全局快捷键共用此入口。
 pub async fn begin_capture(app: AppHandle) -> Result<Vec<MonitorFrameInfo>, String> {
+  dismiss_preview(&app);
   let state = app.state::<ScreenshotState>();
   let _operation = state
     .capture_operation
@@ -1401,7 +1599,7 @@ pub async fn screenshot_finish(
   .await
   .map_err(|e| format!("裁剪任务异常: {}", e))??;
 
-  let filename = timestamped_filename("png");
+  let filename = timestamped_filename("", "png");
   let export_path = if action == "save" {
     use tauri_plugin_dialog::DialogExt;
     let dialog = app
@@ -1474,6 +1672,9 @@ pub async fn screenshot_finish(
     _ => {}
   }
   teardown_all(&app);
+  if action == "copy" {
+    show_preview(&app, path.clone());
+  }
   Ok(Some(ScreenshotOutcome {
     action,
     saved_path: Some(path),
@@ -1676,7 +1877,8 @@ fn scroll_append_to_session(session: &mut ScrollSession, frame: RgbaImage) {
       session.frame_count += 1;
     }
     Some(_) => {
-      // 整屏重复（未滚动）：不计帧
+      // 回滚到已拼接画面后丢弃之前错位的候选帧。
+      session.pending = None;
       session.match_ok = true;
     }
     None => {
@@ -1689,7 +1891,10 @@ fn scroll_append_to_session(session: &mut ScrollSession, frame: RgbaImage) {
 
 /// 手动补拍一屏：自动捕获漏拍（动画/惯性滚动）时的兜底入口。
 #[tauri::command]
-pub async fn screenshot_scroll_capture(app: AppHandle) -> Result<ScrollStatus, String> {
+pub async fn screenshot_scroll_capture(
+  app: AppHandle,
+  restart: Option<bool>,
+) -> Result<ScrollStatus, String> {
   let (monitor_index, origin, x, y, w, h) = {
     let state = app.state::<ScreenshotState>();
     let guard = state.scroll.lock().unwrap();
@@ -1718,7 +1923,14 @@ pub async fn screenshot_scroll_capture(app: AppHandle) -> Result<ScrollStatus, S
     let session = guard
       .as_mut()
       .ok_or_else(|| "没有正在进行的滚动截取".to_string())?;
-    scroll_append_to_session(session, frame);
+    if restart.unwrap_or(false) {
+      session.stitched = frame;
+      session.pending = None;
+      session.frame_count = 1;
+      session.match_ok = true;
+    } else {
+      scroll_append_to_session(session, frame);
+    }
     scroll_status_of(session)
   };
   let _ = app.emit_to(TOOLBAR_LABEL, "scroll-frame", &status);
@@ -1773,7 +1985,7 @@ pub async fn screenshot_scroll_finish(app: AppHandle) -> Result<ScreenshotOutcom
   .map_err(|e| format!("拼接任务异常: {}", e))??;
 
   let dir = screenshots_dir(&app)?;
-  let path = dir.join(format!("Scroll_{}", timestamped_filename("png")));
+  let path = dir.join(timestamped_filename("Scroll_", "png"));
   fs::write(&path, &png_bytes).map_err(|e| format!("保存长图失败: {}", e))?;
   let path_str = path.to_string_lossy().into_owned();
   let _ = app.emit_to("main", "screenshot-saved", &path_str);
@@ -1782,6 +1994,7 @@ pub async fn screenshot_scroll_finish(app: AppHandle) -> Result<ScreenshotOutcom
   }
 
   teardown_all(&app);
+  show_preview(&app, path_str.clone());
   Ok(ScreenshotOutcome {
     action: "scroll".into(),
     saved_path: Some(path_str),
@@ -1898,7 +2111,7 @@ pub async fn screenshot_save_styled(app: AppHandle, data_url: String) -> Result<
       image::ImageReader::with_format(std::io::Cursor::new(&bytes), image::ImageFormat::Png);
     reader.limits(image::Limits::default());
     reader.decode().map_err(|e| format!("无效图片: {}", e))?;
-    let path = dir.join(format!("Styled_{}", timestamped_filename("png")));
+    let path = dir.join(timestamped_filename("Styled_", "png"));
     fs::write(&path, bytes).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().into_owned())
   })
@@ -1972,7 +2185,7 @@ pub async fn screenshot_import(app: AppHandle) -> Result<String, String> {
   .await
   .map_err(|e| format!("导入任务异常: {}", e))??;
 
-  let path = screenshots_dir(&app)?.join(format!("Import_{}", timestamped_filename("png")));
+  let path = screenshots_dir(&app)?.join(timestamped_filename("Import_", "png"));
   fs::write(&path, &png_bytes).map_err(|e| format!("保存导入图片失败: {}", e))?;
   let path_str = path.to_string_lossy().into_owned();
   let _ = app.emit_to("main", "screenshot-saved", &path_str);
@@ -2044,6 +2257,13 @@ mod tests {
   };
   use image::{Rgba, RgbaImage};
   use std::sync::Arc;
+
+  #[test]
+  fn filenames_start_with_jedi() {
+    for kind in ["", "Scroll_", "Styled_", "Import_", "Record_", "Clipboard_"] {
+      assert!(super::timestamped_filename(kind, "png").starts_with(&format!("Jedi_{kind}")));
+    }
+  }
 
   #[test]
   fn annotated_png_must_match_selection_dimensions() {
@@ -2309,6 +2529,29 @@ mod tests {
     let (image, warnings) = stitch_frames(&[a, b]).unwrap();
     assert_eq!(image.height(), 40); // 一行不丢
     assert!(warnings.contains(&"stitch_fallback".to_string()));
+  }
+
+  #[test]
+  fn returning_to_last_frame_discards_bad_scroll_candidate() {
+    let mut session = super::ScrollSession {
+      monitor_index: 0,
+      monitor_origin: (0, 0),
+      x: 0,
+      y: 0,
+      width: 64,
+      height: 30,
+      stitched: frame(30, 0),
+      pending: None,
+      frame_count: 1,
+      match_ok: true,
+      stop: Arc::new(super::AtomicBool::new(false)),
+    };
+    super::scroll_append_to_session(&mut session, frame(30, 26));
+    assert!(session.pending.is_some());
+    super::scroll_append_to_session(&mut session, frame(30, 0));
+    assert!(session.pending.is_none());
+    assert!(session.match_ok);
+    assert_eq!(session.stitched.height(), 30);
   }
 
   #[test]

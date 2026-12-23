@@ -8,6 +8,8 @@
     aria-hidden="true"
     @pointerdown="start"
     @pointermove="move"
+    @pointerleave="hover = null; redraw()"
+    @dblclick="editText"
     @pointerup="end"
     @pointercancel="abortStroke"
     @lostpointercapture="abortStroke"
@@ -79,6 +81,7 @@ const textValue = ref('')
 const textDraft = shallowRef<{
   point: Point
   bounds: DOMRect
+  original?: Annotation
   color: string
   size: number
 } | null>(null)
@@ -166,11 +169,20 @@ const curveHandle = computed(() => {
 let animation = 0
 let mosaicSource: HTMLCanvasElement | undefined
 
+let hover: Point | null = null
+const nextNumber = computed(() =>
+  marks.value.reduce(
+    (n, mark) => (mark.tool === 'number' ? Math.max(n, (mark.number ?? 0) + 1) : n),
+    1
+  )
+)
 function paint(ctx: CanvasRenderingContext2D, preview: boolean) {
   ctx.save()
   ctx.translate(-props.crop.x, -props.crop.y)
   const activeStroke = gesture.value?.kind === 'draw' ? gesture.value.stroke : undefined
-  const list = (preview ? previewMarks.value : null) ?? marks.value
+  const list = ((preview ? previewMarks.value : null) ?? marks.value).filter(
+    mark => mark !== textDraft.value?.original
+  )
   const annotations = preview && activeStroke ? [...list, activeStroke] : list
   if (props.frame && !mosaicSource && annotations.some(mark => mark.tool === 'mosaic')) {
     mosaicSource = document.createElement('canvas')
@@ -187,6 +199,26 @@ function paint(ctx: CanvasRenderingContext2D, preview: boolean) {
       )
   }
   drawAnnotations(ctx, annotations, mosaicSource)
+  if (preview && props.tool === 'number' && hover && !gesture.value && canvas.value) {
+    ctx.save()
+    ctx.globalAlpha = 0.72
+    drawAnnotations(
+      ctx,
+      [
+        {
+          tool: 'number',
+          number: nextNumber.value,
+          color: props.color,
+          width: (props.width * props.crop.width) / canvas.value.getBoundingClientRect().width,
+          start: hover,
+          end: hover,
+          points: [],
+        },
+      ],
+      undefined
+    )
+    ctx.restore()
+  }
   const outlined = selectedMark.value
   // 选中描边只在预览时画，导出的 PNG 不带选中框。
   if (preview && outlined && !activeStroke) drawSelectionOutline(ctx, outlined)
@@ -212,6 +244,21 @@ function commitMarks(next: Annotation[]) {
   redraw()
 }
 
+function deleteSelected() {
+  const mark = selectedMark.value
+  if (!mark || gesture.value) return
+  commitMarks(marks.value.filter(item => item !== mark))
+  selected.value = null
+}
+
+function recolor(color: string) {
+  const mark = selectedMark.value
+  if (!mark || mark.tool !== props.tool || mark.color === color || gesture.value) return
+  const changed = { ...mark, color }
+  commitMarks(marks.value.map(item => (item === mark ? changed : item)))
+  selected.value = changed
+}
+
 function undo() {
   commitText()
   if (gesture.value || cursorIndex.value === 0) return
@@ -225,7 +272,7 @@ function redo() {
   redraw()
 }
 
-function pointAt(e: PointerEvent, bounds: DOMRect): Point {
+function pointAt(e: MouseEvent, bounds: DOMRect): Point {
   const { x, y, width, height } = props.crop
   return {
     x: x + Math.min(Math.max(0, ((e.clientX - bounds.left) * width) / bounds.width), width),
@@ -237,7 +284,23 @@ function hitTestMark(point: Point): Annotation | null {
   const list = previewMarks.value ?? marks.value
   for (let i = list.length - 1; i >= 0; i--) {
     const mark = list[i]
-    if (mark.tool === 'text') continue
+    if (mark.tool === 'text') {
+      const ctx = canvas.value?.getContext('2d')
+      if (!ctx) continue
+      ctx.save()
+      ctx.font = `600 ${mark.size}px ${TEXT_FONT_FAMILY}`
+      const lines = mark.text.split('\n')
+      const width = Math.max(...lines.map(line => ctx.measureText(line).width))
+      ctx.restore()
+      if (
+        point.x >= mark.point.x &&
+        point.x <= mark.point.x + width &&
+        point.y >= mark.point.y &&
+        point.y <= mark.point.y + lines.length * mark.size * TEXT_LINE_HEIGHT
+      )
+        return mark
+      continue
+    }
     if (hitTestAnnotation(mark, point, mark.width / 2 + 6)) return mark
   }
   return null
@@ -266,7 +329,7 @@ function applyDraw(active: Extract<Gesture, { kind: 'draw' }>, point: Point) {
 function applyMove(active: Extract<Gesture, { kind: 'move' }>, point: Point) {
   const dx = Math.round(point.x - active.start.x)
   const dy = Math.round(point.y - active.start.y)
-  if (!dx && !dy) return
+  if (!dx && !dy && !active.changed) return
   active.changed = true
   const moved = translateAnnotation(active.origin, dx, dy)
   previewMarks.value = marks.value.map(mark => (mark === active.origin ? moved : mark))
@@ -301,15 +364,27 @@ function applyBend(active: Extract<Gesture, { kind: 'bend' }>, point: Point) {
   redraw()
 }
 
-function applyGesture(point: Point) {
+function applyGesture(point: Point, snap = false) {
   const active = gesture.value
   if (!active) return
-  if (active.kind === 'draw') applyDraw(active, point)
-  else if (active.kind === 'move') applyMove(active, point)
+  if (active.kind === 'draw') {
+    const { tool, start } = active.stroke
+    if (snap && (tool === 'arrow' || tool === 'line')) {
+      const dx = point.x - start.x,
+        dy = point.y - start.y
+      const angle = (Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI) / 4
+      point = {
+        x: start.x + Math.cos(angle) * Math.hypot(dx, dy),
+        y: start.y + Math.sin(angle) * Math.hypot(dx, dy),
+      }
+    }
+    applyDraw(active, point)
+  } else if (active.kind === 'move') applyMove(active, point)
   else applyBend(active, point)
 }
 
 function start(e: PointerEvent) {
+  hover = null
   const { tool, disabled } = props
   const layer = canvas.value
   if (!layer || e.button !== 0 || gesture.value || disabled) return
@@ -359,6 +434,7 @@ function start(e: PointerEvent) {
     pointer: e.pointerId,
     stroke: {
       tool,
+      number: tool === 'number' ? nextNumber.value : undefined,
       color: props.color,
       width: props.width * scale,
       start: point,
@@ -376,8 +452,12 @@ function move(e: PointerEvent) {
   const point = pointAt(e, layer.getBoundingClientRect())
   if (active) {
     e.stopPropagation()
-    applyGesture(point)
+    applyGesture(point, e.shiftKey)
     return
+  }
+  if (props.tool === 'number') {
+    hover = hitTestMark(point) ? null : point
+    redraw()
   }
   // 悬停反馈：工具模式下按到已有标记会优先移动，光标相应提示
   if (!props.disabled && props.tool) layer.style.cursor = hitTestMark(point) ? 'move' : ''
@@ -387,13 +467,14 @@ function end(e: PointerEvent) {
   const active = gesture.value
   if (!active || active.pointer !== e.pointerId) return
   const layer = canvas.value
-  if (layer) applyGesture(pointAt(e, layer.getBoundingClientRect()))
+  if (layer) applyGesture(pointAt(e, layer.getBoundingClientRect()), e.shiftKey)
   gesture.value = null
   if (active.kind === 'bend') active.release()
   else releasePointer(active.pointer)
   if (active.kind === 'draw') {
     const { stroke } = active
     if (
+      stroke.tool === 'number' ||
       stroke.tool === 'pen' ||
       stroke.tool === 'mosaic' ||
       Math.hypot(stroke.end.x - stroke.start.x, stroke.end.y - stroke.start.y) >= 2
@@ -459,10 +540,23 @@ function bendMove(e: PointerEvent) {
   const active = gesture.value
   const layer = canvas.value
   if (!active || active.kind !== 'bend' || active.pointer !== e.pointerId || !layer) return
-  applyGesture(pointAt(e, layer.getBoundingClientRect()))
+  applyGesture(pointAt(e, layer.getBoundingClientRect()), e.shiftKey)
+}
+
+function editText(e: MouseEvent) {
+  if (!canvas.value || props.disabled) return
+  const bounds = canvas.value.getBoundingClientRect()
+  const hit = hitTestMark(pointAt(e, bounds))
+  if (hit?.tool !== 'text') return
+  e.stopPropagation()
+  selected.value = null
+  textValue.value = hit.text
+  textDraft.value = { ...hit, bounds, original: hit }
+  nextTick(() => textInput.value?.focus({ preventScroll: true }))
 }
 
 function commitText() {
+  const original = textDraft.value?.original
   const layout = textLayout.value
   if (!layout) return
   const { point, color, size } = layout
@@ -471,7 +565,9 @@ function commitText() {
   textValue.value = ''
   if (text.trim()) {
     const mark: Annotation = { tool: 'text', point, color, size, text }
-    commitMarks([...marks.value, mark])
+    commitMarks(
+      original ? marks.value.map(item => (item === original ? mark : item)) : [...marks.value, mark]
+    )
   }
 }
 
@@ -525,10 +621,29 @@ watch(
     redraw()
   }
 )
-watch(() => props.tool, commitText)
+watch(
+  () => props.tool,
+  () => {
+    hover = null
+    commitText()
+    redraw()
+  }
+)
+watch([textDraft, () => props.width, () => props.color], redraw)
 onUnmounted(() => cancelAnimationFrame(animation))
 
-defineExpose({ canUndo, canRedo, hasEdits, isDrawing, undo, redo, abortStroke, exportPng })
+defineExpose({
+  deleteSelected,
+  recolor,
+  canUndo,
+  canRedo,
+  hasEdits,
+  isDrawing,
+  undo,
+  redo,
+  abortStroke,
+  exportPng,
+})
 </script>
 
 <style scoped>

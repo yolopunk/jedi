@@ -118,8 +118,8 @@ export function screenshotScrollBegin(
 }
 
 /** 手动补拍一屏（自动捕获漏拍时的兜底） */
-export function screenshotScrollCapture(): Promise<ScrollStatus> {
-  return invoke('screenshot_scroll_capture')
+export function screenshotScrollCapture(restart = false): Promise<ScrollStatus> {
+  return invoke('screenshot_scroll_capture', { restart })
 }
 
 /** 完成滚动截取：重叠检测拼接为长图并入库 */
@@ -204,4 +204,16 @@ export function pinScreenshotFile(path: string): Promise<void> {
 /** 贴图窗口挂载时领取自己的图片路径 */
 export function takePinPath(): Promise<string> {
   return invoke('screenshot_pin_take')
+}
+
+export function exportScreenshotFile(path: string, save: boolean): Promise<void> {
+  return invoke('screenshot_export_file', { path, save })
+}
+
+export function setPinKeys(enabled: boolean): Promise<void> {
+  return invoke('screenshot_pin_keys', { enabled })
+}
+
+export function enablePinPassthrough(): Promise<void> {
+  return invoke('screenshot_pin_passthrough')
 }

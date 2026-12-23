@@ -1146,3 +1146,13 @@
   .msg-avatar.ai.thinking::after, .streaming-cursor, .streaming-dots .dot { animation: none; }
   .message-actions, .workers-btn, .provider-display, .session-item, .example-chip, .input-bar { transition: none; }
 }
+
+.image-task {
+  align-self: center;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: rgb(var(--ink-rgb) / 0.06);
+  color: var(--text);
+  font-size: 12px;
+}
+.image-task:hover { background: rgb(var(--accent-rgb) / 0.14); }

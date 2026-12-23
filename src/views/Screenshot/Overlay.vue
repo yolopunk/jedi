@@ -7,6 +7,8 @@
       'is-recording': mode === 'record',
       'is-scrolling': mode === 'scroll',
     }"
+    @keyup.space="spaceDown = false"
+    @wheel="adjustBrush"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"
@@ -160,7 +162,7 @@
           </button>
         </div>
       </div>
-      <div v-if="annotationTool" class="annotation-options" role="group" :aria-label="t('screenshot.annotation')">
+      <div v-if="annotationTool && annotationTool !== 'spotlight'" class="annotation-options" role="group" :aria-label="t('screenshot.annotation')">
         <div v-if="annotationTool !== 'mosaic'" class="tb-group" role="group" :aria-label="t('screenshot.annoColor')">
           <button
             v-for="color in ANNOTATION_COLORS"
@@ -170,7 +172,7 @@
             :aria-pressed="annotationColor === color"
             :aria-label="t('screenshot.captureColor', { color })"
             :title="t('screenshot.captureColor', { color })"
-            @click="annotationColor = color"
+            @click="annotationColor = color; editor?.recolor(color)"
           ><span :style="{ backgroundColor: color }" aria-hidden="true"></span></button>
         </div>
         <label v-if="annotationTool === 'text'" class="annotation-size">
@@ -209,11 +211,13 @@ import {
   mdiContentSaveOutline,
   mdiEllipseOutline,
   mdiFormatText,
+  mdiNumeric1CircleOutline,
   mdiPencilOutline,
   mdiPinOutline,
   mdiRectangleOutline,
   mdiRedo,
   mdiRobotOutline,
+  mdiSpotlightBeam,
   mdiTextRecognition,
   mdiUndo,
   mdiVectorLine,
@@ -261,6 +265,8 @@ const HANDLES = [
 type Handle = (typeof HANDLES)[number]['id']
 
 const ANNOTATION_TOOLS: { tool: AnnotationTool; icon: string; label: string }[] = [
+  { tool: 'number', icon: mdiNumeric1CircleOutline, label: 'toolNumber' },
+  { tool: 'spotlight', icon: mdiSpotlightBeam, label: 'toolSpotlight' },
   { tool: 'rect', icon: mdiRectangleOutline, label: 'toolRect' },
   { tool: 'ellipse', icon: mdiEllipseOutline, label: 'toolEllipse' },
   { tool: 'arrow', icon: mdiArrowTopRight, label: 'toolArrow' },
@@ -286,6 +292,49 @@ const annotationTool = ref<AnnotationTool | null>(null)
 const annotationColor = ref(ANNOTATION_COLORS[0])
 const annotationWidth = ref(4)
 const annotationTextSize = ref(24)
+let spaceDown = false
+watch(
+  annotationTool,
+  tool => {
+    if (!tool) return
+    try {
+      const prefs = JSON.parse(localStorage.getItem('jedi.mark.' + tool) || '{}')
+      annotationColor.value = ANNOTATION_COLORS.includes(prefs.color)
+        ? prefs.color
+        : ANNOTATION_COLORS[0]
+      annotationWidth.value = clamp(Number(prefs.width) || 4, 2, 12)
+      annotationTextSize.value = clamp(Number(prefs.size) || 24, 14, 54)
+    } catch {
+      /* storage unavailable */
+    }
+  },
+  { flush: 'sync' }
+)
+watch([annotationColor, annotationWidth, annotationTextSize], ([color, width, size]) => {
+  if (!annotationTool.value) return
+  try {
+    localStorage.setItem(
+      'jedi.mark.' + annotationTool.value,
+      JSON.stringify({ color, width, size })
+    )
+  } catch {
+    /* storage unavailable */
+  }
+})
+function adjustBrush(e: WheelEvent) {
+  const tool = annotationTool.value
+  if (
+    !tool ||
+    tool === 'spotlight' ||
+    editor.value?.isDrawing ||
+    e.target instanceof HTMLTextAreaElement
+  )
+    return
+  e.preventDefault()
+  const step = -Math.sign(e.deltaY)
+  if (tool === 'text') annotationTextSize.value = clamp(annotationTextSize.value + step * 2, 14, 54)
+  else annotationWidth.value = clamp(annotationWidth.value + step, 2, 12)
+}
 const editor = ref<InstanceType<typeof CaptureAnnotations> | null>(null)
 const rootRef = ref<HTMLElement | null>(null)
 const toolbarRef = ref<HTMLElement | null>(null)
@@ -495,7 +544,9 @@ function startDrag(e: PointerEvent, mode_: DragState['mode'], handle?: Handle) {
   e.preventDefault()
   focusOverlay()
   rootRef.value?.setPointerCapture(e.pointerId)
-  const anchor = framePoint(e)
+  const raw = framePoint(e)
+  const anchor = { x: Math.round(raw.x), y: Math.round(raw.y) }
+  spaceDown = false
   drag.value = { mode: mode_, pointerId: e.pointerId, anchor, origin: selection.value, handle }
   if (mode_ === 'new') {
     annotationTool.value = null
@@ -525,14 +576,36 @@ function rectFromEdges(left: number, top: number, right: number, bottom: number)
   }
 }
 
-function updateDrag(state: DragState, point: Point) {
+function updateDrag(state: DragState, point: Point, square: boolean) {
   const { anchor, origin } = state
   const dx = Math.round(point.x - anchor.x)
   const dy = Math.round(point.y - anchor.y)
   if (state.mode === 'new') {
     const { x, y } = cssScale.value
     if (Math.hypot(dx * x, dy * y) >= 4 || selection.value) {
-      selection.value = rectFromEdges(anchor.x, anchor.y, point.x, point.y)
+      const previous = selection.value
+      if (spaceDown && previous) {
+        const moved = moveSelection(
+          previous,
+          Math.round(point.x) - (anchor.x > previous.x ? previous.x : previous.x + previous.width),
+          Math.round(point.y) - (anchor.y > previous.y ? previous.y : previous.y + previous.height)
+        )
+        state.anchor = { x: anchor.x + moved.x - previous.x, y: anchor.y + moved.y - previous.y }
+        selection.value = moved
+      } else if (square) {
+        const info = frameInfo.value!
+        const side = Math.min(
+          Math.max(Math.abs(dx), Math.abs(dy)),
+          dx < 0 ? anchor.x : info.width - anchor.x,
+          dy < 0 ? anchor.y : info.height - anchor.y
+        )
+        selection.value = rectFromEdges(
+          anchor.x,
+          anchor.y,
+          anchor.x + (dx < 0 ? -side : side),
+          anchor.y + (dy < 0 ? -side : side)
+        )
+      } else selection.value = rectFromEdges(anchor.x, anchor.y, point.x, point.y)
     }
   } else if (origin && state.mode === 'move') {
     selection.value = moveSelection(origin, dx, dy)
@@ -554,14 +627,14 @@ function onPointerMove(e: PointerEvent) {
   const info = frameInfo.value!
   cursor.value = { x: clamp(point.x, 0, info.width - 1), y: clamp(point.y, 0, info.height - 1) }
   const state = drag.value
-  if (state?.pointerId === e.pointerId) updateDrag(state, point)
+  if (state?.pointerId === e.pointerId) updateDrag(state, point, e.shiftKey)
 }
 
 function onPointerUp(e: PointerEvent) {
   const state = drag.value
   if (state?.pointerId !== e.pointerId) return
   const point = framePoint(e)
-  updateDrag(state, point)
+  updateDrag(state, point, e.shiftKey)
   drag.value = null
   if (state.mode === 'new') {
     selection.value ??= targetAt(point)
@@ -626,6 +699,11 @@ async function finish(action: 'copy' | 'save' | 'chat' | 'ocr' | 'pin') {
   busy.value = true
   errorText.value = ''
   try {
+    try {
+      localStorage.setItem('jedi.rect.' + monitorIndex, JSON.stringify(rect))
+    } catch {
+      /* optional */
+    }
     const annotatedPng = await editor.value?.exportPng()
     if (action === 'copy') shutterFlash()
     const result = await screenshotFinish(
@@ -718,10 +796,19 @@ function onKeyDown(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     e.preventDefault()
     if (drag.value) cancelDrag()
-    else if (!editor.value?.abortStroke()) void cancel()
+    else if (!e.repeat && !editor.value?.abortStroke()) {
+      if (annotationTool.value) annotationTool.value = null
+      else if (selection.value) resetSelection()
+      else void cancel()
+    }
     return
   }
 
+  if (e.code === 'Space' && drag.value?.mode === 'new') {
+    e.preventDefault()
+    spaceDown = true
+    return
+  }
   const key = e.key.toLowerCase()
   const shortcut = (e.ctrlKey || e.metaKey) && !e.altKey
   const rect = selection.value
@@ -736,6 +823,18 @@ function onKeyDown(e: KeyboardEvent) {
     return
   }
   if (!rect) {
+    if (key === 'r' && !shortcut && !drag.value && frameInfo.value) {
+      try {
+        const last = JSON.parse(localStorage.getItem('jedi.rect.' + monitorIndex) || 'null')
+        if (last && [last.x, last.y, last.width, last.height].every(Number.isFinite)) {
+          selection.value = rectFromEdges(last.x, last.y, last.x + last.width, last.y + last.height)
+          announceSelection()
+        }
+      } catch {
+        /* no usable previous region */
+      }
+      return
+    }
     if (shortcut && key === 'c' && loupeStyle.value && loupeHex.value && !drag.value) {
       e.preventDefault()
       void copyScreenshotText(loupeHex.value).catch(err =>
@@ -749,6 +848,11 @@ function onKeyDown(e: KeyboardEvent) {
   }
   if (drag.value) return
 
+  if (key === 'delete' || key === 'backspace') {
+    e.preventDefault()
+    editor.value?.deleteSelected()
+    return
+  }
   if (shortcut && (key === 'z' || key === 'y')) {
     e.preventDefault()
     if (key === 'y' || e.shiftKey) editor.value?.redo()
@@ -868,11 +972,14 @@ onMounted(async () => {
     /* 事件监听失败不影响框选 */
   }
   try {
-    unlistenClock = await listen<{ elapsedMs: number; paused: boolean }>('region-record-clock', event => {
-      if (mode.value !== 'record') return
-      recordElapsedMs.value = event.payload.elapsedMs
-      recordPaused.value = event.payload.paused
-    })
+    unlistenClock = await listen<{ elapsedMs: number; paused: boolean }>(
+      'region-record-clock',
+      event => {
+        if (mode.value !== 'record') return
+        recordElapsedMs.value = event.payload.elapsedMs
+        recordPaused.value = event.payload.paused
+      }
+    )
   } catch (err) {
     console.warn(err)
   }
@@ -1463,6 +1570,9 @@ onUnmounted(() => {
 .hint {
   position: absolute;
   bottom: 28px;
+  width: max-content;
+  max-width: 96vw;
+  text-align: center;
   left: 50%;
   transform: translateX(-50%);
   padding: 8px 15px;
@@ -1473,7 +1583,7 @@ onUnmounted(() => {
   font: 11px var(--jedi-font-ui, sans-serif);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
   backdrop-filter: blur(16px);
-  white-space: nowrap;
+  white-space: normal;
   pointer-events: none;
   z-index: 3;
 }

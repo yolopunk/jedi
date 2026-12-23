@@ -12,7 +12,8 @@
 
       <span class="cb-divider" aria-hidden="true"></span>
 
-      <button class="cb-btn" type="button" :disabled="working" @click="captureFrame">
+      <button class="cb-btn" type="button" :disabled="working" :title="t('screenshot.restartScroll')" :aria-label="t('screenshot.restartScroll')" @click="captureFrame(true)">↻</button>
+      <button class="cb-btn" type="button" :disabled="working" @click="captureFrame()">
         {{ t('screenshot.scrolling.capture') }}
       </button>
       <button class="cb-btn cb-primary" type="button" :disabled="working" @click="finish">
@@ -120,12 +121,12 @@ function isDuplicateAction(action: string) {
   return false
 }
 
-async function captureFrame() {
+async function captureFrame(restart = false) {
   if (mode.value !== 'scroll' || working.value) return
   if (isDuplicateAction('capture')) return
   working.value = true
   try {
-    const status = await screenshotScrollCapture()
+    const status = await screenshotScrollCapture(restart)
     frameCount.value = status.frameCount
   } catch (err) {
     showError(t('screenshot.scrolling.failed', { message: String(err) }))
@@ -181,7 +182,9 @@ function startClock() {
 function updateClock() {
   if (stopping) return
   elapsedMs.value = Math.max(0, (pauseAnchor || Date.now()) - recordStartAt - pausedMs)
-  void emit('region-record-clock', { elapsedMs: elapsedMs.value, paused: paused.value }).catch(console.warn)
+  void emit('region-record-clock', { elapsedMs: elapsedMs.value, paused: paused.value }).catch(
+    console.warn
+  )
 }
 
 async function togglePause() {

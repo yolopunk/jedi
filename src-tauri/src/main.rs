@@ -58,11 +58,11 @@ use crate::api::podcast::{
 };
 use crate::api::screenshot::{
   get_capture_hotkey, list_screenshots, read_image_data_url, screenshot_begin, screenshot_cancel,
-  screenshot_copy_file, screenshot_delete, screenshot_finish, screenshot_frame_info,
-  screenshot_import, screenshot_open_file, screenshot_pin_file, screenshot_pin_take,
-  screenshot_save_styled, screenshot_scroll_begin, screenshot_scroll_cancel,
-  screenshot_scroll_capture, screenshot_scroll_finish, screenshot_toolbar_info, set_capture_hotkey,
-  ScreenshotState,
+  screenshot_copy_file, screenshot_delete, screenshot_export_file, screenshot_finish,
+  screenshot_frame_info, screenshot_import, screenshot_open_file, screenshot_pin_file,
+  screenshot_pin_keys, screenshot_pin_passthrough, screenshot_pin_take, screenshot_save_styled,
+  screenshot_scroll_begin, screenshot_scroll_cancel, screenshot_scroll_capture,
+  screenshot_scroll_finish, screenshot_toolbar_info, set_capture_hotkey, ScreenshotState,
 };
 use crate::api::screenshot_ocr::{screenshot_copy_text, screenshot_ocr};
 use crate::api::screenshot_record::{
@@ -395,6 +395,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       screenshot_copy_file,
       screenshot_pin_file,
       screenshot_pin_take,
+      screenshot_export_file,
+      screenshot_pin_keys,
+      screenshot_pin_passthrough,
       list_screenshots,
       read_image_data_url
     ])

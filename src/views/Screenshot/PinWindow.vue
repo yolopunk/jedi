@@ -1,8 +1,23 @@
 <template>
-  <div class="pin-root" @pointerdown="onPointerDown" @wheel.prevent="onWheel" @pointerleave="closeMenu" @contextmenu.prevent="onContextMenu">
+  <section v-if="preview" class="shot-preview" @mouseenter="pausePreview" @mouseleave="scheduleClose">
+    <button class="dismiss" @click="closeSelf" :aria-label="t('common.close')">×</button>
+    <img v-if="src" :src="src" draggable="false" :alt="t('screenshot.dragHint')" :title="t('screenshot.dragHint')"
+      @pointerdown.left.prevent="beginDrag" @error="notify(t('screenshot.imageMissing'))" @pointermove="dragFile" @pointerup="dragStart = null" @pointercancel="dragStart = null" />
+    <button v-if="stack.length > 1" class="stack" @click="cycle" :title="t('screenshot.recent')">{{ stackIndex + 1 }} / {{ stack.length }} ›</button>
+    <nav>
+      <button @click="copyImage">{{ t('screenshot.copy') }}</button>
+      <button @click="previewAction('edit')">{{ t('screenshot.editPreview') }}</button>
+      <button @click="previewAction('pin')">{{ t('screenshot.pinPreview') }}</button>
+      <button @click="previewAction('chat')">AI</button>
+      <button @click="previewAction('ocr')">OCR</button>
+      <button @click="saveAs">{{ t('screenshot.savePin') }}</button>
+    </nav>
+    <span v-if="feedback" class="pin-hint">{{ feedback }}</span>
+  </section>
+  <div v-else class="pin-root" @pointerdown="onPointerDown" @pointermove="dragPin" @pointerup="dragStart = null" @pointercancel="dragStart = null" @wheel.prevent="onWheel" @pointerleave="closeMenu" @contextmenu.prevent="onContextMenu">
     <!-- 贴住的截图本体 -->
     <div class="pin-card" :style="{ opacity: opacity / 100 }">
-      <div class="pin-stage" @dblclick="closeSelf" @auxclick="onAuxClick">
+      <div class="pin-stage" @dblclick="toggleOriginal" @auxclick="onAuxClick">
         <div v-if="failed" class="pin-broken">
           <span>{{ t('screenshot.imageMissing') }}</span>
           <button class="console-btn" type="button" @click="closeSelf">{{ t('common.close') }}</button>
@@ -61,32 +76,134 @@
         <span>{{ t('screenshot.pin.reset') }}</span>
       </button>
       <span class="pm-divider" aria-hidden="true"></span>
+      <button class="pm-item" type="button" @click="saveAs">{{ t('screenshot.savePin') }} · Ctrl S</button>
+      <button class="pm-item" type="button" @click="locked = !locked; closeMenu()">{{ locked ? '✓ ' : '' }}{{ t('screenshot.lockPin') }}</button>
+      <button class="pm-item" type="button" @click="passthrough">{{ t('screenshot.passthrough') }}</button>
       <button class="pm-item pm-danger" type="button" role="menuitem" @click="closeSelf">
         <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         <span>{{ t('screenshot.pin.unpin') }}</span>
       </button>
     </div>
 
-    <span class="pin-hint" :class="{ hide: hintHidden }">{{ t('screenshot.pin.hint') }}</span>
+    <span class="pin-hint" :class="{ hide: hintHidden && !feedback }">{{ feedback || t('screenshot.pin.hint') }}</span>
   </div>
 </template>
 
 <script setup lang="ts">
 import { convertFileSrc } from '@tauri-apps/api/core'
+import { PhysicalPosition } from '@tauri-apps/api/dpi'
+import { emitTo } from '@tauri-apps/api/event'
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { copyScreenshotFile, takePinPath } from '@/api/screenshot'
+import {
+  copyScreenshotFile,
+  enablePinPassthrough,
+  exportScreenshotFile,
+  pinScreenshotFile,
+  takePinPath,
+} from '@/api/screenshot'
 
 const { t } = useI18n()
 const window_ = getCurrentWindow()
+const preview = window_.label === 'screenshot-pin-preview'
+const locked = ref(false)
+const feedback = ref('')
+let feedbackTimer = 0
+let closeTimer = 0
+let dragStart: MouseEvent | null = null
+function notify(value: string) {
+  feedback.value = value
+  clearTimeout(feedbackTimer)
+  feedbackTimer = window.setTimeout(() => {
+    feedback.value = ''
+  }, 1100)
+}
+async function passthrough() {
+  closeMenu()
+  try {
+    await enablePinPassthrough()
+  } catch {
+    notify(t('screenshot.pinKeys'))
+  }
+}
+function pausePreview() {
+  clearTimeout(closeTimer)
+}
+function scheduleClose() {
+  pausePreview()
+  closeTimer = window.setTimeout(closeSelf, 5500)
+}
+function beginDrag(e: PointerEvent) {
+  dragStart = e
+  const image = e.target as HTMLElement
+  image.setPointerCapture(e.pointerId)
+}
+async function dragFile(e: PointerEvent) {
+  if (
+    !dragStart ||
+    !(e.buttons & 1) ||
+    Math.hypot(e.clientX - dragStart.clientX, e.clientY - dragStart.clientY) < 5
+  )
+    return
+  dragStart = null
+  pausePreview()
+  try {
+    await exportScreenshotFile(rawPath.value, false)
+  } catch (err) {
+    notify(String(err))
+  } finally {
+    if (!document.querySelector('.shot-preview:hover')) scheduleClose()
+  }
+}
+async function saveAs() {
+  closeMenu()
+  try {
+    await exportScreenshotFile(rawPath.value, true)
+  } catch (err) {
+    notify(String(err))
+  }
+}
+async function previewAction(action: 'pin' | 'chat' | 'edit' | 'ocr') {
+  try {
+    if (action === 'pin') await pinScreenshotFile(rawPath.value)
+    else
+      await emitTo(
+        'main',
+        action === 'chat' ? 'screenshot-captured' : 'screenshot-' + action,
+        rawPath.value
+      )
+    await closeSelf()
+  } catch (err) {
+    notify(String(err))
+  }
+}
+let movement = Promise.resolve()
+function nudge(dx: number, dy: number) {
+  if (locked.value) return
+  movement = movement
+    .then(async () => {
+      const pos = await window_.outerPosition()
+      await window_.setPosition(
+        new PhysicalPosition(Math.round(pos.x + dx), Math.round(pos.y + dy))
+      )
+    })
+    .catch(err => notify(String(err)))
+}
 
 // 菜单尺寸估值：右键弹出位置钳制用（CSS 改动时同步更新）
 const MENU_W = 176
-const MENU_H = 236
+const MENU_H = 292
 
 const src = ref('')
 const rawPath = ref('')
+const stack = ref<string[]>([])
+const stackIndex = ref(0)
+function cycle() {
+  stackIndex.value = (stackIndex.value + 1) % stack.value.length
+  rawPath.value = stack.value[stackIndex.value]
+  src.value = convertFileSrc(rawPath.value)
+}
 const failed = ref(false)
 const opacity = ref(100)
 const zoom = ref(1)
@@ -148,21 +265,45 @@ function onWheel(event: WheelEvent) {
   if (event.ctrlKey || event.metaKey) {
     const next = Math.min(100, Math.max(20, opacity.value + (up ? 5 : -5)))
     if (next === opacity.value) return
+    notify(next + '%')
     opacity.value = next
     return
   }
   const step = up ? 0.1 : -0.1
   const next = Math.min(4, Math.max(0.2, zoom.value + step))
   if (next === zoom.value) return
+  const offset = displayScale.value * (1 - next / zoom.value)
+  nudge(event.clientX * offset, event.clientY * offset)
+  expanded = 0
   zoom.value = next
+  notify(zoomLabel.value)
   void applySize()
 }
 
-/** 中键：重置为 100% 原始大小 */
+let previousZoom = 0.5
+function toggleOriginal() {
+  if (Math.abs(zoom.value - 1) < 0.001) zoom.value = previousZoom
+  else {
+    previousZoom = zoom.value
+    zoom.value = 1
+  }
+  notify(zoomLabel.value)
+  void applySize()
+}
+let expanded = 0
 function onAuxClick(event: MouseEvent) {
-  if (event.button !== 1) return
+  if (event.button !== 1 || !natural.value) return
   event.preventDefault()
-  zoom.value = 1
+  if (expanded) {
+    zoom.value = expanded
+    expanded = 0
+  } else {
+    expanded = zoom.value
+    zoom.value = Math.min(
+      zoom.value,
+      (160 * displayScale.value) / Math.max(natural.value.w, natural.value.h)
+    )
+  }
   void applySize()
 }
 
@@ -189,14 +330,8 @@ function closeMenu() {
 /** 右键弹出贴图菜单：坐标钳制在窗口内，贴图窗口本身就只有图片大 */
 function onContextMenu(event: MouseEvent) {
   const margin = 4
-  menuX.value = Math.max(
-    margin,
-    Math.min(event.clientX - 8, window.innerWidth - MENU_W - margin)
-  )
-  menuY.value = Math.max(
-    margin,
-    Math.min(event.clientY - 6, window.innerHeight - MENU_H - margin)
-  )
+  menuX.value = Math.max(margin, Math.min(event.clientX - 8, window.innerWidth - MENU_W - margin))
+  menuY.value = Math.max(margin, Math.min(event.clientY - 6, window.innerHeight - MENU_H - margin))
   menuOpen.value = true
 }
 
@@ -207,22 +342,31 @@ function onPointerDown(event: PointerEvent) {
     closeMenu()
     return
   }
-  // 双击关闭：系统拖拽循环可能吞掉 dblclick，用 detail 点击计数兜底
-  if ((event as MouseEvent).detail >= 2) {
-    void closeSelf()
-    return
-  }
   const target = event.target as HTMLElement
-  if (target.closest('input')) return
-  void window_.startDragging()
+  if (!locked.value && !target.closest('button, input')) beginDrag(event)
+}
+
+// Wait for real movement so the system drag loop cannot swallow double clicks.
+function dragPin(event: PointerEvent) {
+  if (
+    !dragStart ||
+    !(event.buttons & 1) ||
+    Math.hypot(event.clientX - dragStart.clientX, event.clientY - dragStart.clientY) < 3
+  )
+    return
+  dragStart = null
+  const root = event.target as HTMLElement
+  if (root.hasPointerCapture(event.pointerId)) root.releasePointerCapture(event.pointerId)
+  void window_.startDragging().catch(err => notify(String(err)))
 }
 
 async function copyImage() {
   if (!rawPath.value) return
   try {
     await copyScreenshotFile(rawPath.value)
+    notify(t('screenshot.copiedPin'))
   } catch {
-    /* 静默：贴图窗口内不弹错误条 */
+    notify(t('screenshot.imageMissing'))
   }
 }
 
@@ -235,6 +379,21 @@ async function closeSelf() {
 }
 
 function onKeyDown(event: KeyboardEvent) {
+  const key = event.key.toLowerCase()
+  if ((event.metaKey || event.ctrlKey) && ['c', 's'].includes(key)) {
+    event.preventDefault()
+    if (key === 'c') void copyImage()
+    else void saveAs()
+    return
+  }
+  if (!preview && key.startsWith('arrow') && !(event.target instanceof HTMLInputElement)) {
+    event.preventDefault()
+    const step = event.shiftKey ? 10 : 1
+    nudge(
+      key === 'arrowleft' ? -step : key === 'arrowright' ? step : 0,
+      key === 'arrowup' ? -step : key === 'arrowdown' ? step : 0
+    )
+  }
   if (event.key === 'Escape') {
     event.preventDefault()
     // 菜单开着先收菜单；没有菜单才关闭贴图
@@ -248,10 +407,28 @@ function onKeyDown(event: KeyboardEvent) {
 
 onMounted(async () => {
   window.addEventListener('keydown', onKeyDown)
+  void window_.listen<string>('export-error', event => notify(event.payload))
+  if (preview && !document.querySelector('.shot-preview:hover')) scheduleClose()
   try {
     const path = await takePinPath()
     rawPath.value = path
     src.value = convertFileSrc(path)
+    if (preview) {
+      try {
+        const now = Date.now()
+        const last: { path: string; time: number }[] = JSON.parse(
+          localStorage.getItem('jedi.previewStack') || '[]'
+        )
+        const recent = [
+          { path, time: now },
+          ...last.filter(item => item.path !== path && now - item.time < 30000),
+        ].slice(0, 5)
+        stack.value = recent.map(item => item.path)
+        localStorage.setItem('jedi.previewStack', JSON.stringify(recent))
+      } catch {
+        stack.value = [path]
+      }
+    }
   } catch {
     failed.value = true
   }
@@ -261,11 +438,30 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  pausePreview()
+  clearTimeout(feedbackTimer)
   window.removeEventListener('keydown', onKeyDown)
 })
 </script>
 
 <style scoped>
+.shot-preview {
+  position: fixed; inset: 5px; display: grid; grid-template-rows: 1fr 34px;
+  border: 1px solid rgb(255 255 255 / .22); border-radius: 14px;
+  background: #20242b; color: #fff; padding: 6px; user-select: none;
+  box-shadow: 0 2px 6px #0004; overflow: hidden;
+}
+.shot-preview img { width: 100%; height: 132px; object-fit: contain; cursor: grab; border-radius: 9px; background: #14171b; }
+.shot-preview nav { display: flex; justify-content: space-around; align-items: center; }
+.shot-preview button { font: 500 11px var(--jedi-font-ui); color: white; padding: 4px; border-radius: 6px; }
+.shot-preview .stack { position: absolute; left: 10px; top: 10px; background: #14171bd9; padding: 4px 8px; }
+.shot-preview .dismiss { position: absolute; right: 10px; top: 10px; background: #14171bcc; border-radius: 50%; width: 24px; height: 24px; font: 16px/14px sans-serif; }
+.shot-preview button:hover { background: #48669b; }
+.shot-preview .pin-hint { bottom: 50px; }
+.pin-hint { pointer-events: none; }
+.pin-menu { max-height: calc(100vh - 8px); max-width: calc(100vw - 8px); overflow: auto; }
+.pin-menu > * { flex-shrink: 0; }
+
 .pin-root {
   position: fixed;
   inset: 0;

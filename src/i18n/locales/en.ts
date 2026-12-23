@@ -846,7 +846,7 @@ export default {
     pin: {
       action: 'Pin to screen',
       pinned: 'Pinned',
-      hint: 'Wheel zoom · Ctrl+Wheel opacity · Right-click menu · Double-click close',
+      hint: 'Wheel zoom · Ctrl+Wheel opacity · Right-click menu · Double-click 1:1 · Middle-click compact',
       shortcut: 'Pin to screen (P)',
       menu: 'Pin menu',
       zoomOut: 'Zoom out',
@@ -877,6 +877,24 @@ export default {
     toolText: 'Text',
     toolLine: 'Line',
     toolArrow: 'Arrow',
+    toolNumber: 'Number',
+    toolSpotlight: 'Spotlight',
+    dragHint: 'Drag image to another app',
+    lockPin: 'Lock position',
+    copiedPin: 'Copied',
+    editPreview: 'Edit',
+    savePin: 'Save as',
+    pinPreview: 'Pin',
+    copySelection: 'Copy selection',
+    explainError: 'Explain error',
+    extractCode: 'Extract code',
+    translateImage: 'Translate text',
+    toMarkdown: 'Convert to Markdown',
+    extractTable: 'Extract table',
+    searchName: 'Search filenames',
+    restartScroll: 'Restart from this frame',
+    pinKeys: 'F3 pin and archive clipboard image · Ctrl+F3 hide or restore pins',
+    passthrough: 'Click through · Ctrl+F3 resets',
     toolRect: 'Rectangle',
     toolEllipse: 'Ellipse',
     toolPen: 'Pen',
@@ -888,7 +906,8 @@ export default {
     annoRedo: 'Redo (Ctrl/⌘+Shift+Z)',
     annoClear: 'Clear annotations',
     textPlaceholder: 'Add a note',
-    textGuide: 'Click to add a note · Enter to apply · Shift + Enter for a new line · Esc to cancel',
+    textGuide:
+      'Click to add a note · Enter to apply · Shift + Enter for a new line · Esc to cancel',
 
     galleryDescription: 'A home for your ideas, snippets and captured moments.',
     preview: 'Preview',
@@ -903,7 +922,7 @@ export default {
     shortcutHint:
       'Customizable in Settings · Screenshot shortcut (default F1); also available from the tray menu',
     overlayHint:
-      'Hover to preview a window · Click to select it · Drag to select · Ctrl/⌘+A for full screen · Esc to exit',
+      'R restore · Shift square · Space move · Click window or drag · Ctrl/⌘+A for full screen · Esc to exit',
     copy: 'Copy',
     save: 'Save',
     saveCapture: 'Save screenshot',
@@ -940,7 +959,8 @@ export default {
       frameScrollHint: 'Scroll down slowly inside the frame',
       matchLost: 'No match — scroll back a little, then continue',
       matchLostShort: 'no match, scroll back',
-      instruction: 'Keep part of the previous screen visible. Wait for the preview to update before scrolling again.',
+      instruction:
+        'Keep part of the previous screen visible. Wait for the preview to update before scrolling again.',
       failed: 'Long capture failed: {message}',
     },
 

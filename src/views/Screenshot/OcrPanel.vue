@@ -22,7 +22,7 @@
     <div v-else class="ocr-body">
       <template v-if="lines.length">
         <p class="ocr-note">{{ t('screenshot.ocr.linesFound', { count: lines.length }) }}</p>
-        <div class="ocr-lines">
+        <div class="ocr-lines" ref="linesEl" @mouseup="readSelection" @keyup="readSelection">
           <div v-for="(line, index) in lines" :key="index" class="ocr-line">
             <div class="ocr-line-text">{{ line }}</div>
             <div class="ocr-line-pos">L{{ index + 1 }}</div>
@@ -36,9 +36,10 @@
           class="ocr-btn primary"
           type="button"
           :disabled="!text.trim() || copying"
+          @mousedown.prevent
           @click="copy"
         >
-          {{ copying ? t('screenshot.ocr.copying') : copied ? t('screenshot.ocr.copied') : t('screenshot.ocr.copyAll') }}
+          {{ copying ? t('screenshot.ocr.copying') : copied ? t('screenshot.ocr.copied') : selectedText ? t('screenshot.copySelection') : t('screenshot.ocr.copyAll') }}
         </button>
       </div>
     </div>
@@ -57,6 +58,16 @@ import { copyScreenshotText, recognizeScreenshot } from '@/api/screenshot'
 
 const props = defineProps<{ path: string }>()
 const { t, te } = useI18n()
+const linesEl = ref<HTMLElement | null>(null)
+const selectedText = ref('')
+function readSelection() {
+  const range = window.getSelection()
+  selectedText.value =
+    range && linesEl.value?.contains(range.anchorNode) && linesEl.value.contains(range.focusNode)
+      ? range.toString().trim()
+      : ''
+  copied.value = false
+}
 const panel = ref<HTMLElement | null>(null)
 const busy = ref(false)
 const text = ref('')
@@ -76,6 +87,7 @@ const lines = computed(() =>
 )
 
 async function recognize() {
+  selectedText.value = ''
   const version = ++request
   busy.value = true
   error.value = ''
@@ -102,7 +114,7 @@ async function copy() {
   if (copying.value) return
   copying.value = true
   try {
-    await copyScreenshotText(text.value)
+    await copyScreenshotText(selectedText.value || text.value)
     copied.value = true
     window.setTimeout(() => {
       copied.value = false
@@ -190,6 +202,8 @@ onBeforeUnmount(() => {
 }
 
 .ocr-line-text {
+  user-select: text;
+  cursor: text;
   font-size: 11px;
   line-height: 1.65;
   color: var(--text);
@@ -198,6 +212,7 @@ onBeforeUnmount(() => {
 }
 
 .ocr-line-pos {
+  user-select: none;
   margin-top: 5px;
   font: 400 8.5px var(--jedi-font-mono);
   color: rgb(var(--ink-rgb) / 0.45);

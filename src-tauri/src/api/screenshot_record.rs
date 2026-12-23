@@ -401,7 +401,7 @@ fn record_thread(
     }
 
     let dir = screenshots_dir(&app)?;
-    let path = dir.join(format!("Record_{}", timestamped_filename("mp4")));
+    let path = dir.join(timestamped_filename("Record_", "mp4"));
     write_mp4(&path, width, height, &collector, &frame_times)?;
     Ok(path.to_string_lossy().into_owned())
   })();

@@ -118,6 +118,7 @@ const isBareLayout = computed(() => route.meta.bare === true)
 // Tray navigation listener
 let unlistenTray: (() => void) | null = null
 let unlistenScreenshot: (() => void) | null = null
+let unlistenScreenshotEdit: (() => void) | null = null
 let unlistenScreenshotOcr: (() => void) | null = null
 
 const audioEl = ref<HTMLAudioElement | null>(null)
@@ -238,6 +239,15 @@ onMounted(async () => {
 
   // 把用户保存的截图快捷键同步给后端（后端启动时先注册了默认值 F1）
   void initScreenshotHotkey()
+    .then(async () => {
+      if (localStorage.getItem('jedi.pinKeys') !== 'on') return
+      const { setPinKeys } = await import('@/api/screenshot')
+      await setPinKeys(true)
+    })
+    .catch(err => {
+      localStorage.removeItem('jedi.pinKeys')
+      console.warn(err)
+    })
 
   // Check and run wallpaper auto-update
   const { startAutoUpdateCheck } = useWallpaper()
@@ -277,16 +287,23 @@ onMounted(async () => {
 
   // OCR from the capture overlay lands directly in the gallery preview.
   try {
-    unlistenScreenshotOcr = await listen<string>('screenshot-ocr', async event => {
-      const path = event.payload
+    const openGallery = async (path: string, edit: boolean) => {
       if (!path) return
       const { getCurrentWindow } = await import('@tauri-apps/api/window')
       const win = getCurrentWindow()
       await win.show()
       await win.setFocus()
       await router.push('/screenshot')
-      window.dispatchEvent(new CustomEvent('jedi-screenshot-ocr', { detail: path }))
-    })
+      window.dispatchEvent(
+        new CustomEvent(edit ? 'jedi-screenshot-edit' : 'jedi-screenshot-ocr', { detail: path })
+      )
+    }
+    unlistenScreenshotOcr = await listen<string>('screenshot-ocr', event =>
+      openGallery(event.payload, false)
+    )
+    unlistenScreenshotEdit = await listen<string>('screenshot-edit', event =>
+      openGallery(event.payload, true)
+    )
   } catch {
     // ignore if listen fails (e.g. non-Tauri env)
   }
@@ -296,6 +313,7 @@ onMounted(async () => {
 onUnmounted(() => {
   unlistenTray?.()
   unlistenScreenshot?.()
+  unlistenScreenshotEdit?.()
   unlistenScreenshotOcr?.()
 })
 </script>

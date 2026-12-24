@@ -251,25 +251,73 @@ function deleteSelected() {
   selected.value = null
 }
 
-function recolor(color: string) {
+function scaleForMark(text: boolean) {
+  const bounds = canvas.value?.getBoundingClientRect()
+  if (!bounds?.width || !bounds.height) return 1
+  return text ? props.crop.height / bounds.height : props.crop.width / bounds.width
+}
+
+const selectedStyle = computed(() => {
+  const draft = textDraft.value
+  if (draft) return { tool: 'text' as const, color: draft.color, size: draft.size }
   const mark = selectedMark.value
-  if (!mark || mark.tool !== props.tool || mark.color === color || gesture.value) return
-  const changed = { ...mark, color }
-  commitMarks(marks.value.map(item => (item === mark ? changed : item)))
+  if (!mark) return null
+  const size =
+    mark.tool === 'text' ? mark.size / scaleForMark(true) : mark.width / scaleForMark(false)
+  return { tool: mark.tool, color: mark.color, size: Math.round(size) }
+})
+
+let resizing: Annotation | null = null
+function endResize() {
+  resizing = null
+}
+
+function updateStyle(patch: { color?: string; size?: number }, continuous = false) {
+  const draft = textDraft.value
+  if (draft) {
+    textDraft.value = { ...draft, ...patch }
+    return
+  }
+  const mark = selectedMark.value
+  if (!mark || gesture.value) return
+  const changed = { ...mark, color: patch.color ?? mark.color }
+  if (patch.size !== undefined) {
+    if (changed.tool === 'text') changed.size = patch.size * scaleForMark(true)
+    else changed.width = patch.size * scaleForMark(false)
+  }
+  const next = marks.value.map(item => (item === mark ? changed : item))
+  if (continuous && resizing === mark) {
+    history.value = [...history.value.slice(0, cursorIndex.value), next]
+    redraw()
+  } else commitMarks(next)
+  resizing = continuous ? changed : null
   selected.value = changed
+}
+
+function clearSelection() {
+  commitText()
+  selected.value = null
+  endResize()
+  redraw()
+}
+
+function navigateHistory(delta: number) {
+  endResize()
+  const index = selected.value ? marks.value.indexOf(selected.value) : -1
+  cursorIndex.value += delta
+  selected.value = marks.value[index] ?? null
+  redraw()
 }
 
 function undo() {
   commitText()
   if (gesture.value || cursorIndex.value === 0) return
-  cursorIndex.value -= 1
-  redraw()
+  navigateHistory(-1)
 }
 
 function redo() {
   if (gesture.value || cursorIndex.value >= history.value.length - 1) return
-  cursorIndex.value += 1
-  redraw()
+  navigateHistory(1)
 }
 
 function pointAt(e: MouseEvent, bounds: DOMRect): Point {
@@ -551,7 +599,7 @@ function editText(e: MouseEvent) {
   e.stopPropagation()
   selected.value = null
   textValue.value = hit.text
-  textDraft.value = { ...hit, bounds, original: hit }
+  textDraft.value = { ...hit, size: hit.size / scaleForMark(true), bounds, original: hit }
   nextTick(() => textInput.value?.focus({ preventScroll: true }))
 }
 
@@ -568,6 +616,7 @@ function commitText() {
     commitMarks(
       original ? marks.value.map(item => (item === original ? mark : item)) : [...marks.value, mark]
     )
+    selected.value = mark
   }
 }
 
@@ -634,7 +683,10 @@ onUnmounted(() => cancelAnimationFrame(animation))
 
 defineExpose({
   deleteSelected,
-  recolor,
+  selectedStyle,
+  updateStyle,
+  endResize,
+  clearSelection,
   canUndo,
   canRedo,
   hasEdits,

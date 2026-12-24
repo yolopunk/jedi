@@ -162,27 +162,28 @@
           </button>
         </div>
       </div>
-      <div v-if="annotationTool && annotationTool !== 'spotlight'" class="annotation-options" role="group" :aria-label="t('screenshot.annotation')">
-        <div v-if="annotationTool !== 'mosaic'" class="tb-group" role="group" :aria-label="t('screenshot.annoColor')">
+      <div v-if="styleTool && styleTool !== 'spotlight'" class="annotation-options" role="group" :aria-label="t('screenshot.annotation')">
+        <div v-if="styleTool !== 'mosaic'" class="tb-group" role="group" :aria-label="t('screenshot.annoColor')">
           <button
             v-for="color in ANNOTATION_COLORS"
             :key="color"
             class="color-choice"
             type="button"
-            :aria-pressed="annotationColor === color"
+            :aria-pressed="(editor?.selectedStyle?.color ?? annotationColor) === color"
             :aria-label="t('screenshot.captureColor', { color })"
             :title="t('screenshot.captureColor', { color })"
-            @click="annotationColor = color; editor?.recolor(color)"
+            @click="setColor(color)"
           ><span :style="{ backgroundColor: color }" aria-hidden="true"></span></button>
         </div>
-        <label v-if="annotationTool === 'text'" class="annotation-size">
+        <label v-if="styleTool === 'text'" class="annotation-size">
           {{ t('screenshot.annoFontSize') }}
-          <input v-model.number="annotationTextSize" type="range" min="14" max="54" step="2" />
-          <output>{{ annotationTextSize }} px</output>
+          <input :value="styleSize" @input="resizeMark" @change="editor?.endResize()" type="range" min="14" max="54" step="2" />
+          <output>{{ styleSize }} px</output>
         </label>
         <label v-else class="annotation-size">
-          {{ t(annotationTool === 'mosaic' ? 'screenshot.brushSize' : 'screenshot.annoWidth') }}
-          <input v-model.number="annotationWidth" type="range" min="2" max="12" />
+          {{ t(styleTool === 'mosaic' ? 'screenshot.brushSize' : 'screenshot.annoWidth') }}
+          <input :value="styleSize" @input="resizeMark" @change="editor?.endResize()" type="range" min="2" max="12" />
+          <output>{{ styleSize }} px</output>
         </label>
       </div>
     </div>
@@ -321,8 +322,32 @@ watch([annotationColor, annotationWidth, annotationTextSize], ([color, width, si
     /* storage unavailable */
   }
 })
+const styleTool = computed(() => editor.value?.selectedStyle?.tool ?? annotationTool.value)
+const styleSize = computed(
+  () =>
+    editor.value?.selectedStyle?.size ??
+    (styleTool.value === 'text' ? annotationTextSize.value : annotationWidth.value)
+)
+
+function setColor(color: string) {
+  if (styleTool.value === annotationTool.value) annotationColor.value = color
+  editor.value?.updateStyle({ color })
+}
+
+function setSize(size: number, continuous = false) {
+  if (styleTool.value === annotationTool.value) {
+    if (styleTool.value === 'text') annotationTextSize.value = size
+    else annotationWidth.value = size
+  }
+  editor.value?.updateStyle({ size }, continuous)
+}
+
+function resizeMark(event: Event) {
+  setSize((event.target as HTMLInputElement).valueAsNumber, true)
+}
+
 function adjustBrush(e: WheelEvent) {
-  const tool = annotationTool.value
+  const tool = styleTool.value
   if (
     !tool ||
     tool === 'spotlight' ||
@@ -332,8 +357,11 @@ function adjustBrush(e: WheelEvent) {
     return
   e.preventDefault()
   const step = -Math.sign(e.deltaY)
-  if (tool === 'text') annotationTextSize.value = clamp(annotationTextSize.value + step * 2, 14, 54)
-  else annotationWidth.value = clamp(annotationWidth.value + step, 2, 12)
+  setSize(
+    tool === 'text'
+      ? clamp(styleSize.value + step * 2, 14, 54)
+      : clamp(styleSize.value + step, 2, 12)
+  )
 }
 const editor = ref<InstanceType<typeof CaptureAnnotations> | null>(null)
 const rootRef = ref<HTMLElement | null>(null)
@@ -673,6 +701,7 @@ function onContextMenu() {
 }
 
 function toggleAnnotation(tool: AnnotationTool) {
+  editor.value?.clearSelection()
   annotationTool.value = annotationTool.value === tool ? null : tool
 }
 

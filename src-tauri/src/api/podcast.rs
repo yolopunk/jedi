@@ -607,7 +607,33 @@ async fn resolve_xiaoyuzhou_rss_url(url: &str) -> Result<String, String> {
 mod tests {
   use super::*;
 
+  #[test]
+  fn test_parse_rss_info_complete() {
+    let rss = r#"<?xml version="1.0"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+  <channel>
+    <title>Test Podcast</title><link>https://example.com</link><description>Fixture</description>
+    <itunes:author>Test Author</itunes:author><itunes:category text="Technology"/>
+    <itunes:image href="https://example.com/cover.png"/>
+    <item><title>Test Episode</title><guid>episode-1</guid>
+      <enclosure url="https://example.com/episode.mp3" length="100" type="audio/mpeg"/>
+    </item>
+  </channel>
+</rss>"#;
+    let channel = Channel::read_from(rss.as_bytes()).unwrap();
+    let sub = parse_subscription_from_channel(&channel, "https://example.com/feed");
+    assert_eq!(sub.title, "Test Podcast");
+    assert_eq!(sub.author, "Test Author");
+    assert_eq!(sub.categories, vec!["Technology"]);
+    assert_eq!(sub.image_url, "https://example.com/cover.png");
+    let episodes = parse_episodes_from_channel(&channel);
+    assert_eq!(episodes.len(), 1);
+    assert_eq!(episodes[0].guid, "episode-1");
+    assert_eq!(episodes[0].audio_url, "https://example.com/episode.mp3");
+  }
+
   #[tokio::test]
+  #[ignore = "live RSS service; run explicitly for integration acceptance"]
   async fn test_fetch_rss_info_complete() {
     let url = "https://feed.xyzfm.space/dk4yh3pkpjp3";
     match fetch_rss_channel(url.to_string()).await {

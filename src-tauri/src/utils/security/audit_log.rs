@@ -327,7 +327,6 @@ impl Default for AuditLogger {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::fs;
   use tempfile::tempdir;
 
   #[test]
@@ -378,7 +377,8 @@ mod tests {
   #[test]
   fn test_audit_logger_creation() {
     // 测试审计日志记录器创建
-    let logger = AuditLogger::new();
+    let temp_dir = tempdir().unwrap();
+    let logger = AuditLogger::new_with_path(temp_dir.path());
     assert!(logger.is_ok());
   }
 
@@ -386,7 +386,6 @@ mod tests {
   fn test_log_and_query_event() {
     // 创建临时目录
     let temp_dir = tempdir().unwrap();
-    let _log_path = temp_dir.path().join("test-audit.log");
 
     // 创建测试事件
     let event = SecurityEvent::new(SecurityEventType::ConfigChange, OperationResult::Success)
@@ -395,7 +394,7 @@ mod tests {
       .with_action("test-action");
 
     // 使用临时文件路径测试（通过直接测试内部方法）
-    let logger = AuditLogger::new().unwrap();
+    let logger = AuditLogger::new_with_path(temp_dir.path()).unwrap();
 
     // 测试日志记录
     let result = logger.log_event(event.clone());
@@ -408,13 +407,15 @@ mod tests {
       ..Default::default()
     };
 
-    let _events = logger.query_events(filter);
-    assert!(_events.is_ok());
+    let events = logger.query_events(filter).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].user_id.as_deref(), Some("test-user"));
   }
 
   #[test]
   fn test_query_with_multiple_filters() {
-    let logger = AuditLogger::new().unwrap();
+    let temp_dir = tempdir().unwrap();
+    let logger = AuditLogger::new_with_path(temp_dir.path()).unwrap();
 
     // 创建多个测试事件
     let event1 = SecurityEvent::new(SecurityEventType::Authentication, OperationResult::Success)
@@ -424,23 +425,26 @@ mod tests {
       .with_user_id("user2");
 
     // 记录事件
-    let _ = logger.log_event(event1);
-    let _ = logger.log_event(event2);
+    logger.log_event(event1).unwrap();
+    logger.log_event(event2).unwrap();
 
     // 测试按事件类型过滤
     let filter = AuditLogFilter {
       event_type: Some(SecurityEventType::Authentication),
       ..Default::default()
     };
-    let _events = logger.query_events(filter).unwrap();
-    // 可能有之前的测试数据，我们只验证过滤逻辑
+    let events = logger.query_events(filter).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].user_id.as_deref(), Some("user1"));
 
     // 测试按结果过滤
     let filter = AuditLogFilter {
       result: Some(OperationResult::Failure),
       ..Default::default()
     };
-    let _events = logger.query_events(filter).unwrap();
+    let events = logger.query_events(filter).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].user_id.as_deref(), Some("user2"));
   }
 
   #[test]
@@ -459,30 +463,26 @@ mod tests {
   #[test]
   fn test_empty_file_query() {
     let temp_dir = tempdir().unwrap();
-    let log_path = temp_dir.path().join("empty.log");
-
-    // 确保文件不存在
-    let _ = fs::remove_file(&log_path);
-
     // 创建 logger 并查询（应该返回空列表）
-    let logger = AuditLogger::new().unwrap();
+    let logger = AuditLogger::new_with_path(temp_dir.path()).unwrap();
     let filter = AuditLogFilter::default();
     let events = logger.query_events(filter).unwrap();
-    assert!(events.is_empty() || events.len() >= 0); // 可能有历史数据
+    assert!(events.is_empty());
   }
 
   #[test]
   fn test_event_ordering() {
-    let logger = AuditLogger::new().unwrap();
+    let temp_dir = tempdir().unwrap();
+    let logger = AuditLogger::new_with_path(temp_dir.path()).unwrap();
 
     // 创建不同时间的事件（通过立即记录）
     let event1 = SecurityEvent::new(SecurityEventType::DataAccess, OperationResult::Success);
 
     let event2 = SecurityEvent::new(SecurityEventType::DataAccess, OperationResult::Success);
 
-    let _ = logger.log_event(event1);
+    logger.log_event(event1).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(10));
-    let _ = logger.log_event(event2);
+    logger.log_event(event2).unwrap();
 
     // 查询并验证顺序（最新的在前）
     let filter = AuditLogFilter {
@@ -492,8 +492,7 @@ mod tests {
     };
 
     let events = logger.query_events(filter).unwrap();
-    if events.len() >= 2 {
-      assert!(events[0].timestamp >= events[1].timestamp);
-    }
+    assert_eq!(events.len(), 2);
+    assert!(events[0].timestamp >= events[1].timestamp);
   }
 }

@@ -224,7 +224,10 @@ const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
      (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
 async fn fetch_rss_content(url: &str) -> Result<Channel, String> {
-  let client = Client::builder().timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
+  let client = Client::builder()
+    .timeout(Duration::from_secs(20))
+    .build()
+    .map_err(|e| e.to_string())?;
   let res = client
     .get(url)
     .header("User-Agent", BROWSER_UA)
@@ -429,10 +432,7 @@ pub async fn remove_subscription(
 }
 
 #[tauri::command]
-pub async fn import_opml(
-  app: AppHandle,
-  opml_content: String,
-) -> Result<OpmlImportResult, String> {
+pub async fn import_opml(app: AppHandle, opml_content: String) -> Result<OpmlImportResult, String> {
   println!("Importing OPML content length: {}", opml_content.len());
 
   let outline_re = Regex::new(r#"<outline[^>]+>"#).map_err(|e| e.to_string())?;
@@ -570,9 +570,12 @@ async fn resolve_rss_url(url: &str) -> Result<String, String> {
 
 async fn resolve_xiaoyuzhou_rss_url(url: &str) -> Result<String, String> {
   let client = Client::new();
-  let res = client.get(url).header("User-Agent", BROWSER_UA).send()
-        .await
-        .map_err(|e| format!("Request failed: {}", e))?;
+  let res = client
+    .get(url)
+    .header("User-Agent", BROWSER_UA)
+    .send()
+    .await
+    .map_err(|e| format!("Request failed: {}", e))?;
 
   if !res.status().is_success() {
     return Err(format!("HTTP {}", res.status()));

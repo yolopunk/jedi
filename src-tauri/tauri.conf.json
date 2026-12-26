@@ -1,6 +1,6 @@
 {
   "productName": "Jedi",
-  "version": "0.10.8",
+  "version": "0.10.9",
   "identifier": "io.jedi",
   "build": {
     "beforeDevCommand": "pnpm dev:prepare && pnpm dev",

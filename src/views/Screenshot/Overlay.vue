@@ -1060,6 +1060,14 @@ onUnmounted(() => {
 })
 </script>
 
+<style>
+/* 实时取景时透出桌面，同时覆盖启动页和主题设置的文档底色。 */
+html:has(.overlay-root:is(.is-scrolling, .is-recording)),
+body:has(.overlay-root:is(.is-scrolling, .is-recording)) {
+  background: transparent;
+}
+</style>
+
 <style scoped>
 .hint.text-guide { max-width: 95vw; white-space: normal; text-align: center; }
 
@@ -1074,18 +1082,7 @@ onUnmounted(() => {
   outline: none;
 }
 
-/* 覆盖窗和文档底色都透明，才能透出实时桌面。 */
-:global(html:has(.overlay-root.is-recording)),
-:global(body:has(.overlay-root.is-recording)) {
-  background: transparent;
-}
-
-.overlay-root.is-recording {
-  cursor: default;
-  background: transparent;
-}
-
-/* 滚动截长图：画面实时可见，只画一个「取景框」 */
+.overlay-root.is-recording,
 .overlay-root.is-scrolling {
   cursor: default;
   background: transparent;

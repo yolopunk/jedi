@@ -1,28 +1,5 @@
-<!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-04-18 | Updated: 2026-04-18 -->
+# 项目文档
 
-# docs (项目文档)
-
-## Purpose
-存放项目的所有文档、架构设计、决策记录和功能说明。
-
-## Subdirectories
-| Directory | Purpose |
-|-----------|---------|
-| `ai-chat/` | AI聊天功能相关文档 (see `ai-chat/AGENTS.md`) |
-| `superpowers/` | 超级能力体系文档 (see `superpowers/AGENTS.md`) |
-
-## For AI Agents
-
-### Working In This Directory
-- 文档使用Markdown格式，图片放在对应目录的images子目录
-- 架构决策记录(ADR)放在对应功能目录的adr子目录
-- 中文文档优先，重要文档提供中英文版本
-- 文档需要和代码同步更新，避免过时
-
-## Dependencies
-
-### Internal
-- 文档内容对应 `src/` 和 `src-tauri/` 中的代码实现
-
-<!-- MANUAL: -->
+- 中文优先，面向双语用户的文档保持对应版本同步。架构决策记录清楚背景、取舍及适用条件，不复制会频繁变化的依赖版本或目录清单。
+- 区分目标、已实现的能力和实机验收证据；行为变化同步更新相关说明。
+- 可执行的工程规则写进检查和测试；本文及 AGENTS.md 保留设计意图、例外原因和需要人工判断的验收。

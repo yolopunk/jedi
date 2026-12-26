@@ -11,11 +11,16 @@
     "tauri": "tauri",
     "release": "node scripts/release.js",
     "scoop:manifest": "node scripts/scoop-manifest.mjs",
-    "test:agents": "node scripts/agents-group-replay.cjs && node scripts/codex-protocol-replay.ts && node scripts/agent-drivers-replay.cjs",
+    "test:agents": "node scripts/run-agent-replays.mjs",
     "lint": "biome check src/ --diagnostic-level=error",
     "lint:fix": "biome check --write src/",
     "format": "biome format --write src/",
-    "format:check": "biome format src/"
+    "format:check": "biome format src/",
+    "preinstall": "node scripts/check-package-manager.mjs",
+    "typecheck": "vue-tsc --noEmit",
+    "check:rules": "node scripts/check-project-rules.mjs",
+    "test:rules": "node --test tests/project-rules.test.mjs",
+    "verify": "pnpm check:rules && pnpm test:rules && pnpm lint && pnpm format:check && pnpm test:agents && pnpm build"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.69",

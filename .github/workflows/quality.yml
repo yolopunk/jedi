@@ -1,0 +1,67 @@
+name: Quality
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+          run_install: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm verify
+      - name: Prevent growth of legacy exceptions
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          if git cat-file -e "$BASE_SHA:scripts/project-rule-exceptions.json" 2>/dev/null; then
+            git show "$BASE_SHA:scripts/project-rule-exceptions.json" > "$RUNNER_TEMP/jedi-rule-baseline.json"
+            pnpm check:rules --baseline "$RUNNER_TEMP/jedi-rule-baseline.json"
+          fi
+      - uses: oven-sh/setup-bun@v2
+      - run: bun test tests/agent-driver-policy.test.ts
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libpipewire-0.3-dev libgbm-dev
+      # Tauri's generated context requires frontendDist to exist even for Rust checks.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+          run_install: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: cargo fmt --all --check
+        working-directory: src-tauri
+      - run: cargo clippy --locked --all-targets
+        working-directory: src-tauri
+      - run: cargo test --locked
+        working-directory: src-tauri

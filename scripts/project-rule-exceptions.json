@@ -1,0 +1,471 @@
+[
+  {
+    "rule": "native-command",
+    "file": "src/agent/tools/hosts.ts",
+    "detail": "read_hosts",
+    "count": 1,
+    "reason": "Historical unregistered invoke; verify/remove in a separate runtime change."
+  },
+  {
+    "rule": "native-command",
+    "file": "src/agent/tools/hosts.ts",
+    "detail": "add_hosts_entry",
+    "count": 1,
+    "reason": "Historical unregistered invoke; verify/remove in a separate runtime change."
+  },
+  {
+    "rule": "native-command",
+    "file": "src/agent/tools/hosts.ts",
+    "detail": "remove_hosts_entry",
+    "count": 1,
+    "reason": "Historical unregistered invoke; verify/remove in a separate runtime change."
+  },
+  {
+    "rule": "native-command",
+    "file": "src/agent/tools/hosts.ts",
+    "detail": "list_hosts_groups",
+    "count": 1,
+    "reason": "Historical unregistered invoke; verify/remove in a separate runtime change."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/components/common/SystemInfoBar.vue",
+    "detail": "JEDI",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/components/dialogs/AboutDialog.vue",
+    "detail": "alt=Jedi Logo",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/components/dialogs/AboutDialog.vue",
+    "detail": "All rights reserved.",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/components/dialogs/UpdateDialog.vue",
+    "detail": "scoop update jedi",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/components/hosts/dialogs/AddGroupDialog.vue",
+    "detail": "NAME",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/components/hosts/dialogs/AddGroupDialog.vue",
+    "detail": "URL",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/components/hosts/dialogs/AddHostDialog.vue",
+    "detail": "placeholder=example.com",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/components/hosts/dialogs/DeleteConfirmDialog.vue",
+    "detail": "IP",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/components/hosts/dialogs/EditHostDialog.vue",
+    "detail": "placeholder=example.com",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/components/hosts/dialogs/EditSourceDialog.vue",
+    "detail": "URL",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/components/layout/AppSidebar.vue",
+    "detail": "alt=Jedi Logo",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/components/podcast/AddSubscriptionDialog.vue",
+    "detail": "URL",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "component-style",
+    "file": "src/components/podcast/EpisodeShowNotes.vue",
+    "detail": "Component stylesheet must be scoped or a CSS module",
+    "count": 1,
+    "reason": "Existing v-html show notes styling; migration requires rendered-content QA."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/components/podcast/EpisodeShowNotes.vue",
+    "detail": "Show Notes",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/components/podcast/OpmlExportGuide.vue",
+    "detail": "Export OPML Guide",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/components/podcast/OpmlExportGuide.vue",
+    "detail": "How to export your podcast subscriptions",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/components/podcast/OpmlExportGuide.vue",
+    "detail": "Image not found",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/components/skills/ToolRow.vue",
+    "detail": "MCP",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "composable-export",
+    "file": "src/composables/useScreenshotHotkey.ts",
+    "detail": "acceleratorFromEvent",
+    "count": 1,
+    "reason": "Existing screenshot hotkey helper; retain public API in this rules-only change."
+  },
+  {
+    "rule": "composable-export",
+    "file": "src/composables/useScreenshotHotkey.ts",
+    "detail": "initScreenshotHotkey",
+    "count": 1,
+    "reason": "Existing screenshot hotkey helper; retain public API in this rules-only change."
+  },
+  {
+    "rule": "native-boundary",
+    "file": "src/composables/useTheme.ts",
+    "detail": "invoke from @tauri-apps/api/core",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-call",
+    "file": "src/composables/useTheme.ts",
+    "detail": "set_icon_theme",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-boundary",
+    "file": "src/mcp/hosts.ts",
+    "detail": "invoke from @tauri-apps/api/core",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-call",
+    "file": "src/mcp/hosts.ts",
+    "detail": "read_hosts",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-command",
+    "file": "src/mcp/hosts.ts",
+    "detail": "read_hosts",
+    "count": 1,
+    "reason": "Historical unregistered invoke; verify/remove in a separate runtime change."
+  },
+  {
+    "rule": "native-call",
+    "file": "src/mcp/hosts.ts",
+    "detail": "add_hosts_entry",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-command",
+    "file": "src/mcp/hosts.ts",
+    "detail": "add_hosts_entry",
+    "count": 1,
+    "reason": "Historical unregistered invoke; verify/remove in a separate runtime change."
+  },
+  {
+    "rule": "native-call",
+    "file": "src/mcp/hosts.ts",
+    "detail": "remove_hosts_entry",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-command",
+    "file": "src/mcp/hosts.ts",
+    "detail": "remove_hosts_entry",
+    "count": 1,
+    "reason": "Historical unregistered invoke; verify/remove in a separate runtime change."
+  },
+  {
+    "rule": "native-call",
+    "file": "src/mcp/hosts.ts",
+    "detail": "list_hosts_groups",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-command",
+    "file": "src/mcp/hosts.ts",
+    "detail": "list_hosts_groups",
+    "count": 1,
+    "reason": "Historical unregistered invoke; verify/remove in a separate runtime change."
+  },
+  {
+    "rule": "native-boundary",
+    "file": "src/stores/agentHub.ts",
+    "detail": "invoke from @tauri-apps/api/core",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-call",
+    "file": "src/stores/agentHub.ts",
+    "detail": "detect_agents",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-boundary",
+    "file": "src/stores/aiChat.ts",
+    "detail": "invoke from @tauri-apps/api/core",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-call",
+    "file": "src/stores/aiChat.ts",
+    "detail": "list_sessions",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-call",
+    "file": "src/stores/aiChat.ts",
+    "detail": "create_session",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-call",
+    "file": "src/stores/aiChat.ts",
+    "detail": "update_session_title",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-call",
+    "file": "src/stores/aiChat.ts",
+    "detail": "delete_session",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-call",
+    "file": "src/stores/aiChat.ts",
+    "detail": "append_message",
+    "count": 4,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-boundary",
+    "file": "src/stores/mcpClient.ts",
+    "detail": "invoke from @tauri-apps/api/core",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-call",
+    "file": "src/stores/mcpClient.ts",
+    "detail": "mcp_call_tool",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-call",
+    "file": "src/stores/mcpClient.ts",
+    "detail": "mcp_connect",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-call",
+    "file": "src/stores/mcpClient.ts",
+    "detail": "mcp_disconnect",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-boundary",
+    "file": "src/stores/providerConfig.ts",
+    "detail": "invoke from @tauri-apps/api/core",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-call",
+    "file": "src/stores/providerConfig.ts",
+    "detail": "list_api_key_providers",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-call",
+    "file": "src/stores/providerConfig.ts",
+    "detail": "store_api_key",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-call",
+    "file": "src/stores/providerConfig.ts",
+    "detail": "delete_api_key",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-call",
+    "file": "src/stores/providerConfig.ts",
+    "detail": "has_api_key",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "native-call",
+    "file": "src/stores/providerConfig.ts",
+    "detail": "get_api_key",
+    "count": 1,
+    "reason": "Existing legacy direct IPC; migrate to src/api without changing behavior."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/views/AiChat/index.vue",
+    "detail": "YOU",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/views/AiChat/index.vue",
+    "detail": "title=查看调用 / 执行链路",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/views/AiChat/index.vue",
+    "detail": "aria-label=查看调用 / 执行链路",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/views/AiChat/McpServersDialog.vue",
+    "detail": "jedi --mcp-server",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/views/AiChat/ModelSettings.vue",
+    "detail": "placeholder=sk-...",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/views/AiChat/ModelSettings.vue",
+    "detail": "placeholder=https://api.example.com/v1",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/views/podcast/PodcastDetail.vue",
+    "detail": "EP",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/views/Screenshot/BeautifyEditor.vue",
+    "detail": "px",
+    "count": 3,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/views/Screenshot/index.vue",
+    "detail": "Del",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/views/Screenshot/index.vue",
+    "detail": "aria-label=Dates",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/views/Screenshot/Overlay.vue",
+    "detail": "px",
+    "count": 2,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/views/Screenshot/PinWindow.vue",
+    "detail": "AI",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/views/Screenshot/PinWindow.vue",
+    "detail": "OCR",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  },
+  {
+    "rule": "ui-literal",
+    "file": "src/views/Screenshot/PinWindow.vue",
+    "detail": "· Ctrl S",
+    "count": 1,
+    "reason": "Existing literal; review localization or non-translatable notation separately."
+  }
+]

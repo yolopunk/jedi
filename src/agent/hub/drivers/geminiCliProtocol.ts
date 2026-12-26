@@ -30,6 +30,7 @@ export interface GeminiFamilyResult {
 }
 
 /** Strip ANSI escape sequences (spinners/progress) that break JSON.parse. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape sequences start with ESC.
 const ANSI_RE = /\u001b\[[0-9;?]*[A-Za-z]/g
 
 /** Parse the whole accumulated stdout of a `-o json` run (either variant). */

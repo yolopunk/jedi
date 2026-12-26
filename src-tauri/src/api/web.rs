@@ -156,9 +156,11 @@ fn extract_title(html: &str) -> Option<String> {
 /// Strip `<script>` / `<style>` blocks and all tags, decode common entities, and
 /// collapse runs of whitespace into single spaces.
 fn html_to_text(html: &str) -> String {
-  let drop_blocks = regex::Regex::new(r"(?is)<(script|style|noscript|head)[^>]*>.*?</\s*\1\s*>")
-    .map(|re| re.replace_all(html, " ").into_owned())
-    .unwrap_or_else(|_| html.to_string());
+  let drop_blocks = regex::Regex::new(
+    r"(?is)<script\b[^>]*>.*?</\s*script\s*>|<style\b[^>]*>.*?</\s*style\s*>|<noscript\b[^>]*>.*?</\s*noscript\s*>|<head\b[^>]*>.*?</\s*head\s*>",
+  )
+  .map(|re| re.replace_all(html, " ").into_owned())
+  .unwrap_or_else(|_| html.to_string());
   strip_tags(&drop_blocks)
 }
 
@@ -233,5 +235,19 @@ fn hex_val(b: u8) -> Option<u8> {
     b'a'..=b'f' => Some(b - b'a' + 10),
     b'A'..=b'F' => Some(b - b'A' + 10),
     _ => None,
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn html_text_excludes_non_content_blocks() {
+    let html = concat!(
+      "<head><title>hidden</title></head><body><script>bad</script>",
+      "Hi <style>bad</style><noscript>bad</noscript><b>there</b></body>"
+    );
+    assert_eq!(html_to_text(html), "Hi there");
   }
 }

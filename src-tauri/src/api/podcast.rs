@@ -224,7 +224,10 @@ const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
      (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
 async fn fetch_rss_content(url: &str) -> Result<Channel, String> {
-  let client = Client::builder().timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
+  let client = Client::builder()
+    .timeout(Duration::from_secs(20))
+    .build()
+    .map_err(|e| e.to_string())?;
   let res = client
     .get(url)
     .header("User-Agent", BROWSER_UA)
@@ -429,10 +432,7 @@ pub async fn remove_subscription(
 }
 
 #[tauri::command]
-pub async fn import_opml(
-  app: AppHandle,
-  opml_content: String,
-) -> Result<OpmlImportResult, String> {
+pub async fn import_opml(app: AppHandle, opml_content: String) -> Result<OpmlImportResult, String> {
   println!("Importing OPML content length: {}", opml_content.len());
 
   let outline_re = Regex::new(r#"<outline[^>]+>"#).map_err(|e| e.to_string())?;
@@ -570,9 +570,12 @@ async fn resolve_rss_url(url: &str) -> Result<String, String> {
 
 async fn resolve_xiaoyuzhou_rss_url(url: &str) -> Result<String, String> {
   let client = Client::new();
-  let res = client.get(url).header("User-Agent", BROWSER_UA).send()
-        .await
-        .map_err(|e| format!("Request failed: {}", e))?;
+  let res = client
+    .get(url)
+    .header("User-Agent", BROWSER_UA)
+    .send()
+    .await
+    .map_err(|e| format!("Request failed: {}", e))?;
 
   if !res.status().is_success() {
     return Err(format!("HTTP {}", res.status()));
@@ -604,7 +607,33 @@ async fn resolve_xiaoyuzhou_rss_url(url: &str) -> Result<String, String> {
 mod tests {
   use super::*;
 
+  #[test]
+  fn test_parse_rss_info_complete() {
+    let rss = r#"<?xml version="1.0"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+  <channel>
+    <title>Test Podcast</title><link>https://example.com</link><description>Fixture</description>
+    <itunes:author>Test Author</itunes:author><itunes:category text="Technology"/>
+    <itunes:image href="https://example.com/cover.png"/>
+    <item><title>Test Episode</title><guid>episode-1</guid>
+      <enclosure url="https://example.com/episode.mp3" length="100" type="audio/mpeg"/>
+    </item>
+  </channel>
+</rss>"#;
+    let channel = Channel::read_from(rss.as_bytes()).unwrap();
+    let sub = parse_subscription_from_channel(&channel, "https://example.com/feed");
+    assert_eq!(sub.title, "Test Podcast");
+    assert_eq!(sub.author, "Test Author");
+    assert_eq!(sub.categories, vec!["Technology"]);
+    assert_eq!(sub.image_url, "https://example.com/cover.png");
+    let episodes = parse_episodes_from_channel(&channel);
+    assert_eq!(episodes.len(), 1);
+    assert_eq!(episodes[0].guid, "episode-1");
+    assert_eq!(episodes[0].audio_url, "https://example.com/episode.mp3");
+  }
+
   #[tokio::test]
+  #[ignore = "live RSS service; run explicitly for integration acceptance"]
   async fn test_fetch_rss_info_complete() {
     let url = "https://feed.xyzfm.space/dk4yh3pkpjp3";
     match fetch_rss_channel(url.to_string()).await {

@@ -7,3 +7,6 @@
 src-tauri/icons/*.png !filter !diff !merge -text
 src-tauri/icons/*.ico !filter !diff !merge -text
 src-tauri/icons/*.icns !filter !diff !merge -text
+
+# Keep Rust formatting identical across platforms.
+*.rs text eol=lf

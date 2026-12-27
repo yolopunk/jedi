@@ -6,11 +6,7 @@ use tauri::menu::{MenuBuilder, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{App, AppHandle, Emitter, Manager};
 
-/// 主题跟随的图标素材：
-/// - dark：深底白标（深色主题，深色任务栏上醒目）
-/// - light：白底黑标（浅色主题，浅色任务栏上醒目）
-const TRAY_ICON_DARK: &[u8] = include_bytes!("../../icons/tray-icon-dark.png");
-const TRAY_ICON_LIGHT: &[u8] = include_bytes!("../../icons/tray-icon-light.png");
+// Windows/Linux 托盘和任务栏共用同一份主题图标。
 const WINDOW_ICON_DARK: &[u8] = include_bytes!("../../icons/app-icon-dark-32.png");
 const WINDOW_ICON_LIGHT: &[u8] = include_bytes!("../../icons/app-icon-light-32.png");
 
@@ -30,24 +26,12 @@ pub fn apply_icon_variant(app: &AppHandle, dark: bool) {
 
   #[cfg(not(target_os = "macos"))]
   {
-    let tray_bytes: &[u8] = if dark {
-      TRAY_ICON_DARK
-    } else {
-      TRAY_ICON_LIGHT
-    };
     let window_bytes: &[u8] = if dark {
       WINDOW_ICON_DARK
     } else {
       WINDOW_ICON_LIGHT
     };
 
-    let tray_icon = match Image::from_bytes(tray_bytes) {
-      Ok(icon) => icon,
-      Err(e) => {
-        eprintln!("set tray icon failed: {}", e);
-        return;
-      }
-    };
     let window_icon = match Image::from_bytes(window_bytes) {
       Ok(icon) => icon,
       Err(e) => {
@@ -59,13 +43,17 @@ pub fn apply_icon_variant(app: &AppHandle, dark: bool) {
     if let Some(state) = app.try_state::<TrayState>() {
       if let Ok(guard) = state.tray.lock() {
         if let Some(tray) = guard.as_ref() {
-          let _ = tray.set_icon(Some(tray_icon));
+          if let Err(e) = tray.set_icon(Some(window_icon.clone())) {
+            eprintln!("set tray icon failed: {}", e);
+          }
         }
       }
     }
 
     if let Some(window) = app.get_webview_window("main") {
-      let _ = window.set_icon(window_icon);
+      if let Err(e) = window.set_icon(window_icon) {
+        eprintln!("set window icon failed: {}", e);
+      }
     }
   }
 }
@@ -180,11 +168,11 @@ pub fn load_tray_config(app: &App) {
     app_info.name, app_info.version, os_name, os_version
   );
 
-  // Monochrome template on macOS; opaque contrast tile on Windows/Linux.
+  // 初次创建时与下方默认深色主题一致，macOS 保留系统模板。
   #[cfg(target_os = "macos")]
   let logo_bytes: &[u8] = include_bytes!("../../icons/tray-template.png");
   #[cfg(not(target_os = "macos"))]
-  let logo_bytes: &[u8] = include_bytes!("../../icons/tray-icon.png");
+  let logo_bytes = WINDOW_ICON_DARK;
   let icon = match Image::from_bytes(logo_bytes) {
     Ok(icon) => icon,
     Err(e) => {

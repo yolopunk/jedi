@@ -48,13 +48,13 @@ function result(text = 'done', nativeSessionId) {
   return { text, reasoning: '', toolCount: 0, enabledToolNames: [], nativeSessionId }
 }
 
-function fixture({ saved = [], driverStart, timerOverrides = {} } = {}) {
+function fixture({ saved = [], driverStart, timerOverrides = {}, storageMap = new Map() } = {}) {
   const database = new Map(saved.map(group => [group.id, copy(group)]))
   const events = []
   const starts = []
   const stoppedProcesses = []
   const writeState = { fail: false, block: null, removeBlock: null }
-  const engines = vue.reactive(['a', 'b'].map((id, index) => ({
+  const engines = vue.reactive(['a', 'b', 'c'].map((id, index) => ({
     id: `${id}@windows`, name: `Agent ${id.toUpperCase()}`, location: 'Windows', tier: 'A',
     agentId: index ? 'codex' : 'claude-code', host: 'windows',
     installation: { status: 'ready' },
@@ -90,6 +90,11 @@ function fixture({ saved = [], driverStart, timerOverrides = {} } = {}) {
     },
     async stopAgentGroupProcess(id) { stoppedProcesses.push(id) },
   }
+  const storage = {
+    async getItem(key) { return storageMap.has(key) ? copy(storageMap.get(key)) : null },
+    async setItem(key, value) { storageMap.set(key, copy(value)) },
+    async removeItem(key) { storageMap.delete(key) },
+  }
   const source = load('src/stores/agents.ts', {
     vue, '@/utils/path': paths, '@/api/agents': api,
     '@/agent/hub/registry': { driverFor: () => driver },
@@ -97,6 +102,7 @@ function fixture({ saved = [], driverStart, timerOverrides = {} } = {}) {
     '@/agent/statsHooks': { withStatsHooks: hooks => hooks },
     '@/i18n': { default: { global: { t } } },
     '@/stores/agentHub': { useAgentHubStore: () => hub },
+    '@/composables/useStorage': { useStorage: () => storage },
     '@/types/agents': types,
   }, timerOverrides)
   const store = source.useAgentsStore()
@@ -391,5 +397,224 @@ async function test(name, run) {
     assert.equal(group.runs[0].tools[1].status, 'failed')
     assert.match(group.runs[0].tools[0].detail, /found/)
     assert.ok(new TextEncoder().encode(JSON.stringify(f.database.get(group.id))).byteLength < 4 * 1024 * 1024)
+  })
+
+  await test('hosted group works without a directory until execution is requested', async () => {
+    const f = fixture()
+    const group = await f.store.createGroup({
+      name: 'No directory yet', projectPath: '', executionMode: 'discussion',
+      members: [{ engineId: 'a@windows', role: 'Reviewer' }],
+    })
+    assert.equal(group.hosted, true)
+    assert.equal(group.projectPath, '')
+    assert.equal(f.database.get(group.id).hosted, true)
+    await assert.rejects(f.store.sendMessage('start discussing'), /no project directory/)
+    assert.equal(f.starts.length, 0)
+    assert.equal(group.messages.length, 0)
+    await assert.rejects(f.store.setGroupDirectory(group.id, 'not-absolute'), /absolute project path/)
+    assert.equal(group.projectPath, '')
+    await f.store.setGroupDirectory(group.id, 'E:\\projects\\bound')
+    assert.equal(group.projectPath, 'E:\\projects\\bound')
+    assert.equal(f.database.get(group.id).projectPath, 'E:\\projects\\bound')
+    await f.store.sendMessage('start discussing')
+    await until(() => f.starts.length === 1)
+    assert.ok(f.starts[0].options.messages[0].content.includes('E:\\projects\\bound'))
+    await settleAll(f)
+  })
+
+  await test('same engine hosts several roles with independent sessions', async () => {
+    const f = fixture()
+    const group = await f.store.createGroup({
+      name: 'Twin roles', projectPath: 'E:\\projects\\twin', executionMode: 'discussion',
+      members: [
+        { engineId: 'a@windows', role: 'Reviewer', name: '小评' },
+        { engineId: 'a@windows', role: 'Summarizer' },
+      ],
+    })
+    assert.equal(group.members.length, 2)
+    assert.equal(group.members[0].name, '小评')
+    assert.equal(group.members[1].name, 'Agent A')
+    await f.store.sendMessage('cover both parts')
+    await until(() => f.starts.length === 2)
+    const [first, second] = f.starts
+    assert.notEqual(first.options.sessionId, second.options.sessionId)
+    assert.ok(first.options.sessionId.endsWith(group.members[0].id))
+    assert.ok(second.options.sessionId.endsWith(group.members[1].id))
+    first.done.resolve(result('Reviewer done', 'role-a-session'))
+    second.done.resolve(result('Summarizer done'))
+    await until(() => group.runs.every(run => run.status === 'completed') && !f.store.saving)
+    assert.equal(group.members[0].nativeSessionId, 'role-a-session')
+    assert.equal(group.members[1].nativeSessionId, undefined)
+    const savedMembers = f.database.get(group.id).members
+    assert.equal(savedMembers[0].nativeSessionId, 'role-a-session')
+    assert.equal(savedMembers[1].nativeSessionId, undefined)
+  })
+
+  await test('invite, rename, and soft removal preserve attribution and block dispatch', async () => {
+    const f = fixture()
+    const group = await create(f)
+    await f.store.sendMessage('First broadcast')
+    await until(() => f.starts.length === 2)
+    f.starts[0].done.resolve(result('A first reply', 'a-session'))
+    f.starts[1].done.resolve(result('B first reply'))
+    await until(() => !f.store.saving && group.runs.every(run => run.status === 'completed'))
+
+    // Hosted groups accept a second role on an already-present engine.
+    await f.store.inviteMembers(group.id, [{ engineId: 'a@windows', role: 'Planner', name: '阿计' }])
+    const invited = group.members[2]
+    assert.equal(invited.name, '阿计')
+    assert.equal(invited.enabled, true)
+    await assert.rejects(f.store.updateMember(group.id, invited.id, { name: '   ' }), /Enter a member name/)
+    await f.store.updateMember(group.id, invited.id, { name: '阿改', role: 'Planner II' })
+    assert.equal(invited.name, '阿改')
+    assert.equal(invited.role, 'Planner II')
+
+    await f.store.sendMessage('Ask the planner', [invited.id])
+    await until(() => f.starts.length === 3)
+    assert.ok(f.starts[2].options.messages[0].content.includes('阿改'))
+    f.starts[2].done.resolve(result('Planner reply'))
+    await until(() => group.runs[2].status === 'completed' && !f.store.saving)
+    // A later rename must not rewrite the historical attribution.
+    await f.store.updateMember(group.id, invited.id, { name: '阿终' })
+    const reply = group.messages.find(message => message.authorId === invited.id)
+    assert.equal(reply.authorName, '阿改')
+
+    // Soft removal: excluded from broadcast and targeted dispatch, history intact.
+    await f.store.removeMember(group.id, invited.id)
+    assert.equal(invited.removed, true)
+    assert.equal(f.database.get(group.id).members[2].removed, true)
+    assert.equal(group.messages.find(message => message.authorId === invited.id).authorName, '阿改')
+    await assert.rejects(f.store.sendMessage('again', [invited.id]), /removed member cannot receive/)
+    assert.equal(f.starts.length, 3)
+    await f.store.sendMessage('broadcast skips removed')
+    await until(() => f.starts.length === 5)
+    assert.ok(f.starts.slice(3).every(start => !start.options.sessionId.includes(invited.id)))
+    await settleAll(f)
+    assert.equal(group.messages.find(message => message.authorId === invited.id).authorName, '阿改')
+
+    // Rollback restores the member list when persistence fails.
+    const count = group.members.length
+    f.writeState.fail = true
+    await assert.rejects(
+      f.store.inviteMembers(group.id, [{ engineId: 'b@windows', role: 'Extra' }]),
+      /Disk unavailable/
+    )
+    assert.equal(group.members.length, count)
+    f.writeState.fail = false
+    await f.store.retrySave()
+    assert.equal(f.store.currentSaveError, null)
+
+    // A removed engine can return as a fresh member record.
+    await f.store.inviteMembers(group.id, [{ engineId: 'a@windows', role: 'Backup' }])
+    assert.equal(group.members.at(-1).removed, undefined)
+    await settleAll(f)
+  })
+
+  await test('removing a member stops its active run', async () => {
+    const f = fixture()
+    const group = await create(f, ['a'])
+    await f.store.sendMessage('long task')
+    await until(() => f.starts.length === 1)
+    await f.store.removeMember(group.id, group.members[0].id)
+    await until(() => group.runs[0].status === 'stopped' && !f.store.saving)
+    assert.equal(f.starts[0].options.signal.aborted, true)
+    assert.equal(group.members[0].nativeSessionId, undefined)
+    assert.equal(group.members[0].removed, true)
+    await settleAll(f)
+  })
+
+  await test('legacy groups keep their directory and one-member-per-engine rule', async () => {
+    const legacy = {
+      id: 'legacy-1',
+      name: 'Legacy project',
+      projectPath: 'E:\\projects\\legacy',
+      executionMode: 'discussion',
+      members: [
+        { id: 'lm-1', engineId: 'a@windows', name: 'Agent A', role: 'Reviewer', enabled: true, lastDeliveredSeq: 0 },
+        { id: 'lm-2', engineId: 'b@windows', name: 'Agent B', role: 'Coder', enabled: true, lastDeliveredSeq: 0 },
+      ],
+      messages: [],
+      runs: [],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      revision: 3,
+    }
+    const f = fixture({ saved: [legacy] })
+    await f.store.init()
+    await until(() => !f.store.saving)
+    const group = f.store.groups[0]
+    assert.notEqual(group.hosted, true)
+    await assert.rejects(
+      f.store.inviteMembers(group.id, [{ engineId: 'a@windows', role: 'Again' }]),
+      /cannot join a group more than once/
+    )
+    await f.store.inviteMembers(group.id, [{ engineId: 'c@windows', role: 'Extra' }])
+    assert.equal(group.members[2].name, 'Agent C')
+    assert.equal(group.members[2].removed, undefined)
+    await f.store.sendMessage('Legacy hello')
+    await until(() => f.starts.length === 3)
+    assert.ok(f.starts.every(start => start.options.cwd === 'E:\\projects\\legacy'))
+    await settleAll(f)
+    await f.store.removeMember(group.id, 'lm-2')
+    assert.equal(group.members[1].removed, true)
+    await assert.rejects(
+      f.store.sendMessage('after removal', ['lm-2']),
+      /removed member cannot receive/
+    )
+    assert.equal(f.starts.length, 3)
+    // The remaining enabled members (legacy + invited) still receive broadcasts.
+    await f.store.sendMessage('still works')
+    await until(() => f.starts.length === 5)
+    assert.equal(f.starts[3].options.engine.id, 'a@windows')
+    assert.equal(f.starts[4].options.engine.id, 'c@windows')
+    await settleAll(f)
+    const restored = fixture({ saved: copy([...f.database.values()]) })
+    await restored.store.init()
+    const history = restored.store.groups[0]
+    assert.equal(history.members[1].removed, true)
+    assert.equal(history.members.filter(member => !member.removed).length, 2)
+  })
+
+  await test('sendToGroup targets the explicit group id', async () => {
+    const f = fixture()
+    const first = await create(f, ['a'])
+    const second = await f.store.createGroup({
+      name: 'Second', projectPath: 'E:\\other', executionMode: 'discussion',
+      members: [{ engineId: 'b@windows', role: 'Coder' }],
+    })
+    assert.equal(f.store.currentGroup.id, second.id)
+    await f.store.sendToGroup(first.id, 'To the first group', [first.members[0].id])
+    await until(() => f.starts.length === 1)
+    assert.ok(f.starts[0].options.sessionId.includes(first.id))
+    assert.equal(first.messages.length, 2)
+    assert.equal(second.messages.length, 0)
+    await assert.rejects(f.store.sendToGroup('missing-id', 'nowhere'), /Select or create a group first/)
+    await settleAll(f)
+  })
+
+  await test('contacts persist independently and feed invitations', async () => {
+    const storageMap = new Map()
+    const f = fixture({ storageMap })
+    const group = await create(f, ['a'])
+    const contact = await f.store.upsertContact({ engineId: 'b@windows', name: '小码', role: 'Coder' })
+    assert.equal(storageMap.get('agents.contacts').length, 1)
+    const again = await f.store.upsertContact({ engineId: 'b@windows', name: '小码', role: 'Coder' })
+    assert.equal(again.id, contact.id)
+    assert.equal(storageMap.get('agents.contacts').length, 1)
+    await assert.rejects(f.store.upsertContact({ engineId: 'b@windows', name: '  ', role: 'x' }), /Enter a member name/)
+    assert.equal(storageMap.get('agents.contacts').length, 1)
+    await f.store.inviteMembers(group.id, [
+      { engineId: contact.engineId, name: contact.name, role: contact.role },
+    ])
+    const member = group.members[1]
+    assert.equal(member.name, '小码')
+    assert.equal(member.role, 'Coder')
+    await f.store.removeContact(contact.id)
+    assert.equal(storageMap.get('agents.contacts').length, 0)
+    const f2 = fixture({ saved: copy([...f.database.values()]), storageMap })
+    await f2.store.init()
+    assert.equal(f2.store.contacts.length, 0)
+    assert.equal(f2.store.groups[0].members[1].name, '小码')
+    await settleAll(f)
   })
 })().catch(error => { console.error(error); process.exitCode = 1 })

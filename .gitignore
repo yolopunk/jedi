@@ -33,6 +33,7 @@ dist-ssr
 
 # ZCode agent session artifacts
 .zcode/
+.mimosa/
 
 # WorkBuddy agent artifacts
 .workbuddy-ai/

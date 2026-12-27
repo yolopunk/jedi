@@ -61,6 +61,13 @@
     </div>
 
     <!-- Dialog Components -->
+    <TaskCenter v-if="taskCenter && !isBareLayout" />
+    <v-snackbar v-model="taskNoticeVisible" :timeout="7000">
+      {{ t(noticeTextKey(taskNoticeKind)) }}
+      <template #actions>
+        <v-btn variant="text" @click="openNoticeRun">{{ t('taskInbox.title') }}</v-btn>
+      </template>
+    </v-snackbar>
     <help-dialog v-model="showHelpDialog" />
     <settings-dialog v-model="showSettingsDialog" />
     <about-dialog
@@ -87,9 +94,20 @@
 import { mdiMenu, mdiMenuOpen } from '@mdi/js'
 import { listen } from '@tauri-apps/api/event'
 import { open } from '@tauri-apps/plugin-shell'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
+import { openTaskCenter, taskCenter } from '@/agent/taskInbox'
+import {
+  applyTaskNotice,
+  noticeTextKey,
+  openNoticeRun,
+  type TaskNoticePayload,
+  taskNoticeKind,
+  taskNoticeRunId,
+  taskNoticeVisible,
+} from '@/agent/taskNotice'
+import { acknowledgePodcastExit } from '@/api/podcast'
 import SplashScreen from '@/components/common/SplashScreen.vue'
 import SystemInfoBar from '@/components/common/SystemInfoBar.vue'
 import AboutDialog from '@/components/dialogs/AboutDialog.vue'
@@ -98,6 +116,7 @@ import SettingsDialog from '@/components/dialogs/SettingsDialog.vue'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import { useAudioPlayer } from '@/composables/useAudioPlayer'
+import { usePodcastLibrary } from '@/composables/usePodcastLibrary'
 import { initScreenshotHotkey } from '@/composables/useScreenshotHotkey'
 import { useStorage } from '@/composables/useStorage'
 import { initTheme } from '@/composables/useTheme'
@@ -107,7 +126,10 @@ import { TITLE_BAR_TOTAL_HEIGHT } from '@/utils/platform'
 
 const { locale, t } = useI18n()
 const { getItem, setItem } = useStorage()
-const { currentPlaying, setAudioRef } = useAudioPlayer()
+const { currentPlaying, setAudioRef, cleanupAudioRef, flushPodcastOnExit } = useAudioPlayer()
+// Podcast 定时刷新（§3.4）：启动检查过期订阅 + 运行期按周期（默认 60 分钟）检查。
+// 这是 App.vue 对 Podcast 模块的唯一接入点；UI 内的数据刷新由各视图自行触发。
+const { startAutoRefresh, stopAutoRefresh } = usePodcastLibrary()
 const { startAutoCheck } = useUpdate()
 const router = useRouter()
 const route = useRoute()
@@ -117,9 +139,26 @@ const isBareLayout = computed(() => route.meta.bare === true)
 
 // Tray navigation listener
 let unlistenTray: (() => void) | null = null
+const TaskCenter = defineAsyncComponent(() => import('@/views/Agents/TaskCenter.vue'))
+let unlistenTasks: (() => void) | undefined
 let unlistenScreenshot: (() => void) | null = null
 let unlistenScreenshotEdit: (() => void) | null = null
 let unlistenScreenshotOcr: (() => void) | null = null
+
+// 异常卸载只能尝试发起结算，下一次启动从最后一次有效写入恢复。
+const onBeforeUnload = () => {
+  void flushPodcastOnExit()
+}
+
+// 正常退出先排空已确认的播放写入，原生侧限制等待时间。
+let unlistenPodcastExit: (() => void) | null = null
+const onPodcastExitFlush = async () => {
+  try {
+    await flushPodcastOnExit()
+  } finally {
+    await acknowledgePodcastExit().catch(() => {})
+  }
+}
 
 const audioEl = ref<HTMLAudioElement | null>(null)
 
@@ -236,6 +275,7 @@ onMounted(async () => {
   initTheme()
   await initLanguage()
   await loadSidebarState()
+  window.addEventListener('beforeunload', onBeforeUnload)
 
   // 把用户保存的截图快捷键同步给后端（后端启动时先注册了默认值 F1）
   void initScreenshotHotkey()
@@ -256,8 +296,32 @@ onMounted(async () => {
   // Initialize auto-update check
   startAutoCheck()
 
+  // 启动时刷新过期订阅，并开始周期检查（应用关闭后无后台服务，§3.4）
+  startAutoRefresh()
+
+  unlistenPodcastExit = await listen('podcast-exit-flush', onPodcastExitFlush).catch(() => null)
+
   // Listen for tray navigation events
   try {
+    unlistenTasks = await listen<TaskNoticePayload | null>('personal-task-changed', event => {
+      // 通知侧状态集中在 taskNotice：收件箱版本、snackbar 与文案键由它维护，
+      // 事件数据只带稳定 runId，无群名、正文或项目路径（A12/A13）。
+      const textKey = applyTaskNotice(event.payload ?? null)
+      if (!textKey) return
+      if (document.hidden && window.Notification?.permission === 'granted') {
+        // 闭包捕获本次通知对应的运行：点击准确打开产生该通知的那条记录。
+        const runId = taskNoticeRunId.value
+        try {
+          const notice = new Notification('Jedi', { body: t(textKey) })
+          notice.onclick = () => {
+            window.focus()
+            openTaskCenter('', undefined, runId)
+          }
+        } catch {
+          // 构造失败不影响站内未读：记录已随终态落盘，任务中心仍可追溯（PA-06）。
+        }
+      }
+    })
     unlistenTray = await listen<string>('tray-navigate', event => {
       if (event.payload) {
         router.push(event.payload)
@@ -311,6 +375,11 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('beforeunload', onBeforeUnload)
+  if (!isBareLayout.value) cleanupAudioRef()
+  stopAutoRefresh()
+  unlistenPodcastExit?.()
+  unlistenTasks?.()
   unlistenTray?.()
   unlistenScreenshot?.()
   unlistenScreenshotEdit?.()

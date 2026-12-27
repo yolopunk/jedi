@@ -9,6 +9,10 @@
         </div>
       </div>
       <div class="workspace-actions">
+        <button type="button" class="agents-button" data-testid="agents-automation" @click="openTaskCenter()">
+          <v-icon :icon="mdiCalendarClockOutline" size="17" aria-hidden="true" />
+          {{ t('taskInbox.title') }}
+        </button>
         <RouterLink to="/agents/chat" class="agents-button quiet" data-testid="agents-legacy-chat">
           <v-icon :icon="mdiChatOutline" size="16" aria-hidden="true" />
           {{ t('agents.legacyChat') }}
@@ -159,6 +163,7 @@
           :scanning="store.scanning"
           :retrying-run-ids="retryingRunIds"
           @retry-run="retryRun"
+          @quote="quoteMessage"
         />
         <AgentComposer
           :key="`composer-${store.currentGroup.id}`"
@@ -168,6 +173,7 @@
           :scanning="store.scanning"
           :saving="store.saving"
           :send-message="sendMessage"
+          @schedule="openTaskCenter($event, store.currentGroup.id)"
         />
       </section>
 
@@ -298,6 +304,7 @@
 import {
   mdiAccountGroupOutline,
   mdiAlertCircleOutline,
+  mdiCalendarClockOutline,
   mdiChatOutline,
   mdiClose,
   mdiDeleteOutline,
@@ -311,14 +318,15 @@ import {
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
+import { openTaskCenter, type TimelineMessage } from '@/agent/taskInbox'
 import { useAgentsStore } from '@/stores/agents'
-import type { AgentGroup, CreateAgentGroupInput } from '@/types/agents'
+import type { AgentGroup, AgentGroupMessage, CreateAgentGroupInput } from '@/types/agents'
 import AgentComposer from './agent-composer.vue'
-import { isActiveRun } from './agent-ui'
+import { engineSupportsMode, isActiveRun } from './agent-ui'
 import CreateGroupDialog from './create-group-dialog.vue'
 import MembersPanel from './members-panel.vue'
 import MessageThread from './message-thread.vue'
-import { forgetAgentDraft } from './use-agent-drafts'
+import { agentDraftFor, forgetAgentDraft, planReportQuoteFollowup } from './use-agent-drafts'
 import './agents.css'
 
 const { t } = useI18n()
@@ -387,6 +395,48 @@ async function createGroup(input: CreateAgentGroupInput): Promise<void> {
   } finally {
     creating.value = false
   }
+}
+
+function quoteMessage(message: AgentGroupMessage): void {
+  const group = store.currentGroup
+  if (!group) return
+  const draft = agentDraftFor(group.id, group.hosted ? { recipientId: 'host' } : undefined)
+  if (draft.sending) return
+  const quote = message.content
+    .split('\n')
+    .map(line => '> ' + line)
+    .join('\n')
+  if ((message as TimelineMessage).delivery) {
+    // Report quotes bind the original author by stable id (PA-06): leftover
+    // recipients are replaced and announced, and the gate arms even when the
+    // author is gone so dispatch never re-routes the report to someone else.
+    const plan = planReportQuoteFollowup({
+      message,
+      draft,
+      members: group.members,
+      memberAvailable: member =>
+        engineSupportsMode(
+          store.engineOptions.find(engine => engine.id === member.engineId),
+          group.executionMode
+        ),
+    })
+    draft.quoteAuthorId = message.authorId ?? ''
+    draft.quoteReplaced = plan.replaced
+    if (plan.recipientId !== undefined) {
+      draft.recipientId = plan.recipientId
+      draft.mentions = plan.mentions ?? []
+      draft.delegateId = plan.delegateId ?? ''
+    }
+  } else if (
+    !draft.content &&
+    message.authorId &&
+    group.members.some(member => member.id === message.authorId && !member.removed)
+  ) {
+    // Plain chat quotes keep their lenient behavior; only reports bind.
+    draft.recipientId = message.authorId
+  }
+  draft.content = [draft.content.trimEnd(), quote + '\n\n'].filter(Boolean).join('\n')
+  workspaceElement.value?.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus()
 }
 
 function selectGroup(groupId: string): void {

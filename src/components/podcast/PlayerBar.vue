@@ -23,6 +23,14 @@
     <!-- Title -->
     <span class="player-title text-truncate">{{ currentPlaying?.title || '' }}</span>
 
+    <!-- 进度落盘/续播提示角标：悬停查看具体中英文提示 -->
+    <span
+      v-if="saveState === 'error' || flagText"
+      class="save-flag"
+      :class="{ 'save-flag-error': saveState === 'error' }"
+      :title="flagText"
+    />
+
     <!-- 紧凑进度：细轨 + 章节刻度，悬停向上展开播放台 -->
     <div class="player-progress-area">
       <span class="player-time">{{ formatTime(currentTime) }}</span>
@@ -149,12 +157,19 @@ const {
   bufferedPercent,
   volume,
   isMuted,
+  saveState,
+  saveErrorText,
+  resumeNoticeText,
   togglePlay,
   seek,
   seekToAbsolute,
   stop,
   toggleMute,
 } = useAudioPlayer()
+
+const flagText = computed(() =>
+  [saveErrorText.value, resumeNoticeText.value].filter(Boolean).join(' ')
+)
 
 const showWheel = ref(false)
 const barEl = ref<HTMLElement | null>(null)
@@ -342,6 +357,19 @@ function seekTo(seconds: number) {
   max-width: 140px;
   flex-shrink: 0;
   min-width: 0;
+}
+
+/* 进度落盘/续播提示角标：黄色为提示（安全位置恢复），红色为保存失败 */
+.save-flag {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--warning, #a46704);
+}
+
+.save-flag-error {
+  background: var(--danger, #d32f2f);
 }
 
 .player-progress-area {

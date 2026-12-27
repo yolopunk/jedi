@@ -55,6 +55,15 @@
         <button
           type="button"
           class="jump"
+          :aria-label="t('podcast.playbackRate')"
+          :title="t('podcast.playbackRate')"
+          @click="cycleRate"
+        >
+          {{ rateLabel }}
+        </button>
+        <button
+          type="button"
+          class="jump"
           :aria-label="t('podcast.seekBack', { n: 15 })"
           @click="seek(-15)"
         >
@@ -141,11 +150,22 @@ const {
   bufferedPercent,
   volume,
   isMuted,
+  playbackRate,
   seek,
   seekToAbsolute,
+  setPlaybackRate,
   setVolume,
   toggleMute,
 } = useAudioPlayer()
+
+// ===== 倍速 =====
+const PLAYBACK_RATES = [1, 1.25, 1.5, 2, 0.75]
+const rateLabel = computed(() => `${playbackRate.value}×`)
+
+function cycleRate() {
+  const index = PLAYBACK_RATES.indexOf(playbackRate.value)
+  setPlaybackRate(PLAYBACK_RATES[(index + 1) % PLAYBACK_RATES.length])
+}
 
 // ===== 进度 =====
 const scrubEl = ref<HTMLElement | null>(null)

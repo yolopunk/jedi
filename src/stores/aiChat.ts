@@ -400,12 +400,60 @@ export const useAiChatStore = defineStore('aiChat', () => {
     const runStartedAt = Date.now()
     const stepLimit = DEFAULT_STEP_LIMIT
 
+    // A01/A14 —— 首个 await 之前冻结本轮执行者：引擎与驱动只在这里决策一次，
+    // 密钥门控、原生会话恢复和 run 记录共用同一执行者；输入期间改选只影响
+    // 下一轮。绕开 selectedEngine（选择失效时会回落 builtin），按 id 在可选
+    // 列表中核实。
+    const agentHub = useAgentHubStore()
+    const engine = agentHub.engines.find(e => e.id === agentHub.selectedEngineId)
+    if (!engine) {
+      throw new Error(
+        `所选 Agent ${agentHub.selectedEngineId} 已不可用（安装消失或宿主下线），本轮未发送。请重新选择 Agent；改选只影响下一轮。`
+      )
+    }
+    const engineDriver = engine.tier === 'builtin' ? null : driverFor(engine)
+    if (engine.tier !== 'builtin' && !engineDriver) {
+      throw new Error(`${engine.name} 暂未适配，无法在 Jedi 中调用。请选择其他 Agent。`)
+    }
+    // Key gate on the SAME frozen executor: external engines with their own
+    // auth must not be blocked by — or even query — an unconfigured Jedi keyring.
+    const needsJediKey = engineDriver ? engineDriver.capabilities.usesJediKey !== false : true
+    // A14 —— 绑定值在首 await 前取不可变快照。`engine.installation` 是共享的
+    // 可变引用，检测刷新或注入改动会在原对象上换 exe / 换 spawn / 撤销登录；
+    // 启动前只能对照这组原始值（host / agentId / exe / status + spawn 的
+    // kind / exe / distro），逐字段比较，而不是序列化或引用同一性。
+    const installation = engine.installation
+    const frozen = {
+      status: installation?.status,
+      host: installation?.host,
+      agentId: installation?.agentId,
+      exe: installation?.exe,
+      spawnKind: installation?.spawn?.kind,
+      spawnExe: installation?.spawn?.exe,
+      spawnDistro: installation?.spawn?.distro,
+    }
+
+    // 占住运行槽再进入首个 await：发送中的重复回车走 steering 分支，不再与
+    // store 抢建会话；此后的失败统一由 try/finally 复位。
+    isLoading.value = true
+    streamingContent.value = ''
+    error.value = null
+    const abortController = new AbortController()
+    activeRunAbort.value = abortController
+
     // /技能名 强制加载：命中已启用技能时正文注入本轮上下文
     const slashSkill = await resolveSlashSkill(content)
 
     // Create session if needed
     if (!currentSession.value) {
-      await createSession('新对话', provider, model)
+      try {
+        await createSession('新对话', provider, model)
+      } catch (e) {
+        // 会话创建失败时本轮尚未产生任何气泡，复位运行槽后把错误交给视图。
+        isLoading.value = false
+        activeRunAbort.value = null
+        throw e
+      }
     }
 
     const session = currentSession.value!
@@ -452,11 +500,6 @@ export const useAiChatStore = defineStore('aiChat', () => {
     // Re-bind to the stored proxy so every streaming mutation is reactive.
     const assistantMessage = session.messages[session.messages.length - 1]
 
-    isLoading.value = true
-    streamingContent.value = ''
-    error.value = null
-    const abortController = new AbortController()
-    activeRunAbort.value = abortController
     agentStore.reset()
     agentStore.setStatus('planning')
     let planTrace: AgentTraceDetail | null = null
@@ -516,16 +559,8 @@ export const useAiChatStore = defineStore('aiChat', () => {
         void updateSessionTitle(session.id, heuristicTitle(content))
       }
 
-      // API key gate is per-engine: external engines with their own auth
-      // (claude-code login / codex ChatGPT / opencode free / antigravity
-      // OAuth) must NOT be blocked by an unconfigured Jedi keyring.
-      const hubForGate = useAgentHubStore()
-      const gateEngine = hubForGate.selectedEngine
-      const gateDriver = gateEngine.tier !== 'builtin' ? driverFor(gateEngine) : null
-      if (gateEngine.tier !== 'builtin' && !gateDriver) {
-        throw new Error(`Agent adapter unavailable: ${gateEngine.name}`)
-      }
-      const needsJediKey = gateDriver ? gateDriver.capabilities.usesJediKey !== false : true
+      // Key lookup on the frozen executor only: the builtin engine queries the
+      // Jedi keyring exactly once per turn; external engines never touch it.
       let apiKeyInfo: { key: string; endpoint?: string } | null = null
       if (needsJediKey) {
         apiKeyInfo = await providerConfigStore.getApiKey(provider)
@@ -627,19 +662,9 @@ export const useAiChatStore = defineStore('aiChat', () => {
         }
       }
 
-      // Drive the run through the shared executor. All streamText plumbing and the
-      // final-answer resolution live in runAgent; here we only map its events onto
-      // the trace/agent-store bookkeeping that the chat UI renders.
-      //
-      // Engine routing (agent hub, docs §4): the selected engine's driver runs
-      // the turn. An external engine without a driver fails loudly instead of
-      // silently falling back to the builtin model.
-      const agentHub = useAgentHubStore()
-      const engine = agentHub.selectedEngine
-      const engineDriver = engine.tier === 'builtin' ? null : driverFor(engine)
-      if (engine.tier !== 'builtin' && !engineDriver) {
-        throw new Error(`${engine.name} 暂未适配，无法在 Jedi 中调用。请选择其他 Agent。`)
-      }
+      // Drive the run through the shared executor; routing was frozen before
+      // the first await (A01/A14) and reused by the key gate, session restore
+      // and records below.
       if (assistantMessage.metadata?.run) {
         assistantMessage.metadata.run.engine = engine.id
         // The actual model is only known once the agent reports it (onModel).
@@ -852,6 +877,43 @@ export const useAiChatStore = defineStore('aiChat', () => {
           }
         }
       }
+      // 启动前核实（A14）：取可选列表里当前的同 id 引擎，先按可用状态放行/
+      // 拦截，再逐字段对照发送时冻结的绑定快照（host / agentId / exe /
+      // status + spawn 的 kind / exe / distro）。检测刷新换装、登录失效或
+      // 移除安装、乃至对原对象的就地改动，本轮都大声失败，绝不改换引擎或改
+      // 用内置 Key；字段等值的新对象（刷新、键序不同）不受影响。
+      const live = agentHub.engines.find(e => e.id === engine.id)
+      if (!live) {
+        throw agentError('not_found', engine.name, `engine ${engine.id} no longer selectable`)
+      }
+      if (engine.tier !== 'builtin') {
+        const current = live.installation
+        if (current?.status === 'needs_auth') {
+          throw agentError('auth', engine.name, current.statusReason ?? undefined)
+        }
+        if (current?.status === 'invalid_path') {
+          throw agentError('not_found', engine.name, current.statusReason ?? undefined)
+        }
+        const sameBinding =
+          !!current &&
+          current.status === frozen.status &&
+          current.host === frozen.host &&
+          current.agentId === frozen.agentId &&
+          current.exe === frozen.exe &&
+          current.spawn?.kind === frozen.spawnKind &&
+          current.spawn?.exe === frozen.spawnExe &&
+          current.spawn?.distro === frozen.spawnDistro
+        if (!sameBinding) {
+          throw agentError(
+            'not_found',
+            engine.name,
+            `engine ${engine.id} installation changed mid-turn`
+          )
+        }
+      }
+      // 停止拦截（A01）：用户消息落盘期间点过停止时，abort 已经触发；在进入
+      // 驱动前明确拦截，不再执行 driver.start，交由统一的停止终态收尾。
+      if (abortController.signal.aborted) throw new Error('aborted')
       const driverHandle = await activeDriver.start(runSpec, driverHooks)
       setPhase('submitted')
       activeDriverHandle.value = driverHandle

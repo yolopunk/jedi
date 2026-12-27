@@ -3,11 +3,17 @@
 // Trace/step bookkeeping for the chat UI. The manual step API
 // (startStep/completeStep/failStep/setStatus) is driven by aiChat's runAgent
 // hooks; runWithPool schedules background workers. The old AgentLoop wrapper
-// was removed — runAgent (risk-based gating) is the single execution path.
+// was removed — the unified hub entry (startAgentTask) is the single
+// execution path for background tasks, builtin included.
 
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
+import { preflightAgentTask, StartTaskError } from '@/agent/hub/startTask'
+import { isAbsoluteTaskCwd } from '@/agent/hub/taskCapabilities'
+import type { EngineDescriptor } from '@/agent/hub/types'
+import type { TaskSpec } from '@/agent/poolTypes'
 import type { AgentEvent, AgentState, AgentStep, AgentStepType } from '@/agent/types'
+import { useAgentHubStore } from './agentHub'
 import { useAgentPoolStore } from './agentPool'
 import type { MessageMetadata } from './aiChat'
 
@@ -31,15 +37,64 @@ export const useAgentStore = defineStore('agent', () => {
   const history = computed(() => state.value.history)
   const currentStatus = computed(() => state.value.status)
 
-  function runWithPool(prompt: string, description: string): string {
+  /**
+   * Queue a background task. Without an explicit `engine` the descriptor is
+   * frozen from the current selection — switching the engine or the model
+   * afterwards never rewires this run (architecture.md: 每次执行冻结配置).
+   * With an explicit `engine` (the /agent working-directory dialog) the frozen
+   * descriptor itself is scheduled, so a detector refresh that swaps the
+   * installation under the same "<agentId>@<host>" id during the dialog can
+   * never re-resolve the run onto a different installation.
+   *
+   * 冻结执行者 (A2): a vanished selection must not fall through the hub's
+   * `?? builtinEngine` recovery — that would run the Jedi key on a task the
+   * user pointed at an external engine. It fails loudly instead (A01 无隐式
+   * 切换). Structural problems (tier B, needs_auth, invalid installation) are
+   * preflighted here through the same `preflightAgentTask` the pool runs at
+   * start, so they surface once at submit instead of queue-then-fail.
+   *
+   * External engines run through the restricted discussion policy and need an
+   * explicit absolute working directory; when it is missing the caller gets a
+   * null id back and must collect the cwd before retrying. The builtin engine
+   * keeps the background keyring path with write/system tools denied.
+   *
+   * @returns the worker id, or null when the external engine still needs a
+   *   cwd. Throws StartTaskError when the task cannot run on the frozen
+   *   engine at all (vanished selection, auth, tier, installation…).
+   */
+  function runWithPool(
+    prompt: string,
+    description: string,
+    cwd?: string,
+    engine?: EngineDescriptor
+  ): string | null {
     const pool = useAgentPoolStore()
-    return pool.schedule({
+    const hub = useAgentHubStore()
+    if (
+      !engine &&
+      hub.selectedEngineId !== 'builtin' &&
+      !hub.engines.some(candidate => candidate.id === hub.selectedEngineId)
+    ) {
+      // selectedEngine silently recovered to builtin; refuse instead.
+      throw new StartTaskError(
+        'engine-missing',
+        `Selected engine ${hub.selectedEngineId} is no longer available`,
+        hub.selectedEngineId
+      )
+    }
+    const frozen = engine ?? hub.selectedEngine
+    const spec: TaskSpec = {
       id: `task-${Date.now()}`,
       description,
       prompt,
-      tools: ['read', 'edit', 'bash', 'search'],
+      engine: frozen,
+      mode: frozen.tier === 'builtin' ? 'builtin-background' : 'discussion',
+      ...(cwd !== undefined ? { cwd } : {}),
       abort_on_error: true,
-    })
+    }
+    if (frozen.tier !== 'builtin' && !isAbsoluteTaskCwd(spec.cwd)) return null
+    preflightAgentTask({ engine: frozen, cwd: spec.cwd })
+    return pool.schedule(spec)
   }
 
   function reset(): void {

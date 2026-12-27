@@ -6,6 +6,7 @@ pub(crate) mod hosts;
 pub(crate) mod hosts_elevate;
 pub(crate) mod memory;
 pub(crate) mod os;
+pub(crate) mod personal_tasks;
 pub(crate) mod podcast;
 pub(crate) mod screenshot;
 pub(crate) mod screenshot_ocr;

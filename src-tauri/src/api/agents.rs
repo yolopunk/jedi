@@ -11,6 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::State;
 
+#[cfg(test)]
+mod legacy_tests;
+
 const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MEMBERS: usize = 16;
 const MAX_MESSAGES: usize = 10_000;
@@ -236,7 +239,14 @@ fn validate_group(group: &Value) -> Result<&str, String> {
     .ok_or_else(|| "Agent 群组必须是对象".to_string())?;
   let id = required_string(object, "id", MAX_ID_BYTES)?;
   required_string(object, "name", MAX_NAME_BYTES)?;
-  required_string(object, "projectPath", MAX_PROJECT_PATH_BYTES)?;
+  if object.contains_key("hosted") && !object["hosted"].is_boolean() {
+    return Err("Agent 群组的 hosted 必须是布尔值".into());
+  }
+  let unbound = object.get("hosted") == Some(&Value::Bool(true))
+    && string_field(object, "projectPath")?.is_empty();
+  if !unbound {
+    required_string(object, "projectPath", MAX_PROJECT_PATH_BYTES)?;
+  }
   enum_field(object, "executionMode", &["discussion", "approval"])?;
   required_string(object, "createdAt", 64)?;
   required_string(object, "updatedAt", 64)?;
@@ -248,6 +258,16 @@ fn validate_group(group: &Value) -> Result<&str, String> {
   let members = index_collection(object, "members", MAX_MEMBERS)?;
   let messages = index_collection(object, "messages", MAX_MESSAGES)?;
   let runs = index_collection(object, "runs", MAX_RUNS)?;
+  if unbound
+    && runs.values().any(|run| {
+      matches!(
+        run.get("status").and_then(Value::as_str),
+        Some("queued" | "running" | "awaiting_approval")
+      )
+    })
+  {
+    return Err("未绑定项目目录，不能启动本地 Agent".into());
+  }
   let max_seq = validate_messages(&messages, &members, &runs)?;
   for member in members.values() {
     if !has_text(string_field(member, "engineId")?) {
@@ -257,6 +277,12 @@ fn validate_group(group: &Value) -> Result<&str, String> {
     string_field(member, "role")?; // The store accepts an empty role.
     if member.get("enabled").and_then(Value::as_bool).is_none() {
       return Err("Agent 群组成员的 enabled 必须是布尔值".to_string());
+    }
+    if member.contains_key("removed")
+      && (!member["removed"].is_boolean()
+        || (member["removed"] == true && member["enabled"] == true))
+    {
+      return Err("Agent 群组成员的移除状态无效".into());
     }
     optional_string(member, "nativeSessionId")?;
     if safe_integer(member, "lastDeliveredSeq", 0)? > max_seq {
@@ -404,6 +430,15 @@ pub struct AgentGroupManagerState {
 }
 
 impl AgentGroupManagerState {
+  pub(super) async fn with_tasks<T: Send + 'static>(
+    &self,
+    operation: impl FnOnce(&mut Connection) -> Result<T, String> + Send + 'static,
+  ) -> Result<T, String> {
+    self
+      .run(move |manager| operation(&mut manager.connection))
+      .await
+  }
+
   pub fn new() -> Result<Self, String> {
     Ok(Self {
       manager: Arc::new(Mutex::new(AgentGroupManager::new()?)),
@@ -455,7 +490,8 @@ mod tests {
   use serde_json::json;
   use tempfile::tempdir;
 
-  fn group(id: &str) -> Value {
+  /// Shared with `legacy_tests` so legacy-database scenarios reuse one fixture.
+  pub(in crate::api::agents) fn group(id: &str) -> Value {
     json!({
       "id": id,
       "name": "Local group",
@@ -493,6 +529,176 @@ mod tests {
       "revision": 0,
       "futureField": {"keep": [1, true, "value"]}
     })
+  }
+
+  #[test]
+  #[cfg(windows)]
+  #[ignore = "Isolated WebView2 integration; requires an explicit synthetic probe mode"]
+  fn hidden_scheduled_report() {
+    use crate::agent::{daily_git, task_queue};
+    use crate::api::personal_tasks::TaskService;
+    use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+    let paid = match std::env::var("JEDI_SYNTHETIC_PROBE").as_deref() {
+      Ok("hidden-paid") => true,
+      Ok("hidden-empty") => false,
+      _ => panic!("Select the synthetic test mode explicitly"),
+    };
+    let (repo_dir, repo, _, end, _) = daily_git::tests::build_sample_repo();
+    let dir = tempdir().unwrap();
+    let mut manager = AgentGroupManager::new_with_path(dir.path().join("fixture.sqlite")).unwrap();
+    let mut g = group("fixture");
+    g["projectPath"] = json!(repo);
+    g["members"][0]["engineId"] = json!("codex@windows");
+    g["members"][0]["lastDeliveredSeq"] = json!(0);
+    g["messages"] = json!([]);
+    g["runs"] = json!([]);
+    manager.save(g).unwrap();
+    let due = end + 9 * 3600 + if paid { 0 } else { 2 * 86400 };
+    fn clock() -> i64 {
+      let date = if std::env::var("JEDI_SYNTHETIC_PROBE").unwrap() == "hidden-paid" {
+        "2026-12-26"
+      } else {
+        "2026-12-28"
+      };
+      format!("{date}T09:00:00+08:00")
+        .parse::<chrono::DateTime<chrono::FixedOffset>>()
+        .unwrap()
+        .timestamp()
+    }
+    assert_eq!(due, clock());
+    task_queue::init(&mut manager.connection, due - 60).unwrap();
+    let plan = json!({
+      "op":"save","requestId":"fixture-save","plan":{
+        "id":"sample","name":"Daily","groupId":"fixture","memberId":"member-b",
+        "missed":"latest","notify":"silent","rule":{"kind":"once","timezone":"Asia/Shanghai","time":"09:00","weekdays":[],
+        "date":if paid {"2026-12-26"}else{"2026-12-28"}}
+      }
+    });
+    for _ in 0..2 {
+      task_queue::request(&mut manager.connection, plan.clone(), due - 60).unwrap();
+    }
+    let state = AgentGroupManagerState {
+      manager: Arc::new(Mutex::new(manager)),
+    };
+    let profile = dir.path().join("webview");
+    let app = tauri::Builder::default()
+      .any_thread()
+      .manage(state)
+      .manage(TaskService::default())
+      .setup(move |app| {
+        for label in ["main", "screenshot-test"] {
+          WebviewWindowBuilder::new(
+            app,
+            label,
+            WebviewUrl::External("about:blank".parse().unwrap()),
+          )
+          .data_directory(profile.clone())
+          .visible(false)
+          .build()?;
+        }
+        TaskService::start_with_clock(app.handle().clone(), clock);
+        let handle = app.handle().clone();
+        tauri::async_runtime::spawn(async move {
+          let check = async {
+            let groups = handle.state::<AgentGroupManagerState>();
+            let window = handle.get_webview_window("main").ok_or("window")?;
+            let mut reloaded = false;
+            let started = std::time::Instant::now();
+            loop {
+              tokio::time::sleep(Duration::from_millis(200)).await;
+              if window.is_visible().map_err(|e| e.to_string())? {
+                return Err("visible".to_string());
+              }
+              let list = groups
+                .with_tasks(|db| task_queue::request(db, json!({"op":"list"}), clock()))
+                .await?;
+              let runs = list["runs"].as_array().ok_or("runs")?;
+              if runs.is_empty() {
+                continue;
+              }
+              if runs.len() != 1 {
+                return Err("duplicate".into());
+              }
+              if !reloaded {
+                if started.elapsed().as_secs() >= 60 {
+                  return Err("late claim".into());
+                }
+                window.reload().map_err(|e| e.to_string())?;
+                reloaded = true;
+                eprintln!(
+                  "claim {:?}, main hidden, reloaded with secondary window",
+                  started.elapsed()
+                );
+              }
+              if runs[0]["status"] == "running" || runs[0]["status"] == "queued" {
+                continue;
+              }
+              if runs[0]["status"] != "completed" {
+                return Err(runs[0]["error"].to_string());
+              }
+              let texts = groups
+                .with_tasks(|db| {
+                  task_queue::init(db, clock())?;
+                  if task_queue::tick(db, clock())?.is_some() {
+                    return Err("duplicate claim".into());
+                  }
+                  task_queue::request(db, json!({"op":"deliveries","groupId":"fixture"}), clock())
+                })
+                .await?;
+              let output = texts[0]["output"].as_str().ok_or("no delivery")?;
+              if texts.as_array().map(Vec::len) != Some(1)
+                || (paid
+                  && (!output.contains("B midnight start")
+                    || !output.contains("C last second of day")
+                    || output.contains("next midnight")
+                    || output.contains("day-before")))
+                || (!paid && !output.contains("没有提交"))
+              {
+                return Err("incorrect daily report".into());
+              }
+              eprintln!(
+                "1 delivery after restart in {:?}: {output}",
+                started.elapsed()
+              );
+              return Ok(());
+            }
+          };
+          match tokio::time::timeout(Duration::from_secs(210), check).await {
+            Ok(Ok(())) => handle.exit(0),
+            failure => {
+              eprintln!("probe failure: {failure:?}");
+              handle.exit(1);
+            }
+          }
+        });
+        Ok(())
+      })
+      .build(tauri::generate_context!())
+      .unwrap();
+    assert_eq!(app.run_return(|_, _| {}), 0);
+    drop(repo_dir);
+  }
+
+  #[test]
+  fn only_inactive_hosted_groups_can_have_no_project() {
+    let mut g = group("new");
+    g["projectPath"] = json!("");
+    assert!(validate_group(&g).is_err());
+    g["hosted"] = json!(true);
+    assert!(validate_group(&g).is_err());
+    g["runs"][1]["status"] = json!("stopped");
+    assert!(validate_group(&g).is_ok());
+    g["members"][0]["removed"] = json!(true);
+    assert!(validate_group(&g).is_err());
+    g["members"][0]["enabled"] = json!(false);
+    assert!(validate_group(&g).is_ok());
+    g["members"][0]["removed"] = json!(0);
+    assert!(validate_group(&g).is_err());
+    g["members"][0]["removed"] = json!(false);
+    g["projectPath"] = json!(" ");
+    assert!(validate_group(&g).is_err());
+    g["hosted"] = json!("yes");
+    assert!(validate_group(&g).is_err());
   }
 
   #[test]

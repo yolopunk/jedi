@@ -9,10 +9,12 @@ import {
   saveAgentGroup,
   stopAgentGroupProcess,
 } from '@/api/agents'
+import { useStorage } from '@/composables/useStorage'
 import i18n from '@/i18n'
 import { useAgentHubStore } from '@/stores/agentHub'
 import type {
   AgentApproval,
+  AgentContact,
   AgentEngineOption,
   AgentGroup,
   AgentGroupMember,
@@ -32,6 +34,8 @@ const MAX_RUNS = 500
 const MAX_CONTEXT_MESSAGES = 80
 const MAX_CONTEXT_CHARS = 80_000
 const MAX_REPLY_CHARS = 32_000
+const MAX_CONTACTS = 64
+const CONTACTS_KEY = 'agents.contacts'
 // Leave room below SQLite's 4 MiB limit for server fields and final run metadata.
 const MAX_GROUP_BYTES = 3_670_016
 const RUN_METADATA_RESERVE = 65_536
@@ -78,6 +82,8 @@ function createAgentGroupState() {
   const operationError = ref<string | null>(null)
   const saveErrors = reactive(new Map<string, string>())
   const approvals = ref<AgentApproval[]>([])
+  const contacts = ref<AgentContact[]>([])
+  const storage = useStorage()
   const currentGroup = computed(
     () => groups.value.find(group => group.id === currentGroupId.value) ?? null
   )
@@ -235,7 +241,10 @@ function createAgentGroupState() {
       loading.value = false
     }
     // History is usable while CLI discovery runs, including slow WSL startups.
-    if (initialized.value) void scan(false).catch(() => undefined)
+    if (initialized.value) {
+      await loadContacts()
+      void scan(false).catch(() => undefined)
+    }
   }
 
   async function scan(force = true): Promise<void> {
@@ -281,16 +290,32 @@ function createAgentGroupState() {
     return engine
   }
 
+  function memberDisplayName(engineId: string, name?: string): string {
+    const trimmed = name?.trim()
+    if (trimmed) return trimmed.slice(0, 80)
+    return (agentHub.engines.find(engine => engine.id === engineId)?.name ?? engineId).slice(0, 80)
+  }
+
   async function createGroup(input: CreateAgentGroupInput): Promise<AgentGroup> {
     operationError.value = null
+    // Hosted groups use the new model: named roles may share one engine and the
+    // project directory is optional. Legacy creation keeps the old invariants.
+    const hosted = input.hosted ?? true
     const name = input.name.trim()
     const projectPath = input.projectPath.trim()
     if (!name) fail('nameRequired')
     if (name.length > 80) fail('nameTooLong')
-    if (projectPath.length > 2048 || !isAbsoluteProjectPath(projectPath)) fail('pathAbsolute')
+    if (projectPath) {
+      if (projectPath.length > 2048 || !isAbsoluteProjectPath(projectPath)) fail('pathAbsolute')
+    } else if (!hosted) {
+      fail('pathAbsolute')
+    }
     if (!input.members.length || input.members.length > MAX_MEMBERS) fail('membersRequired')
     if (groups.value.length >= MAX_GROUPS) fail('tooManyGroups')
-    if (new Set(input.members.map(member => member.engineId)).size !== input.members.length)
+    if (
+      !hosted &&
+      new Set(input.members.map(member => member.engineId)).size !== input.members.length
+    )
       fail('duplicateEngine')
     for (const member of input.members) eligibleEngine(member.engineId, input)
     const now = new Date().toISOString()
@@ -299,10 +324,10 @@ function createAgentGroupState() {
       name,
       projectPath,
       executionMode: input.executionMode,
-      members: input.members.map(({ engineId, role }) => ({
+      members: input.members.map(({ engineId, role, name: memberName }) => ({
         id: uuid(),
         engineId,
-        name: agentHub.engines.find(engine => engine.id === engineId)?.name ?? engineId,
+        name: memberDisplayName(engineId, memberName),
         role: role.trim().slice(0, 160),
         enabled: true,
         lastDeliveredSeq: 0,
@@ -312,6 +337,7 @@ function createAgentGroupState() {
       createdAt: now,
       updatedAt: now,
       revision: 0,
+      ...(hosted ? { hosted: true } : {}),
     }
     const previousSelection = currentGroupId.value
     groups.value.unshift(group)
@@ -474,14 +500,22 @@ function createAgentGroupState() {
       if (isTrigger) includesTrigger = true
       remaining -= length
     }
+    const introduction = group.projectPath
+      ? i18n.global.t('agents.prompt.introduction', {
+          group: group.name,
+          name: member.name,
+          engine: member.engineId,
+          role: member.role || i18n.global.t('agents.prompt.defaultRole'),
+          path: group.projectPath,
+        })
+      : i18n.global.t('agents.prompt.introductionNoDirectory', {
+          group: group.name,
+          name: member.name,
+          engine: member.engineId,
+          role: member.role || i18n.global.t('agents.prompt.defaultRole'),
+        })
     return [
-      i18n.global.t('agents.prompt.introduction', {
-        group: group.name,
-        name: member.name,
-        engine: member.engineId,
-        role: member.role || i18n.global.t('agents.prompt.defaultRole'),
-        path: group.projectPath,
-      }),
+      introduction,
       i18n.global.t('agents.prompt.snapshotHint'),
       i18n.global.t('agents.prompt.omitted', { count: completed.length - selected.length }),
       i18n.global.t('agents.prompt.pendingReplies', { count: prior.length - completed.length }),
@@ -664,6 +698,16 @@ function createAgentGroupState() {
   async function sendMessage(content: string, recipients: string[] = []): Promise<void> {
     const group = currentGroup.value
     if (!group) fail('groupMissing')
+    await sendToGroup(group.id, content, recipients)
+  }
+
+  async function sendToGroup(
+    groupId: string,
+    content: string,
+    recipients: string[] = []
+  ): Promise<void> {
+    const group = getGroup(groupId)
+    if (!group) fail('groupMissing')
     await dispatchMessage(group, content, recipients)
   }
 
@@ -688,12 +732,16 @@ function createAgentGroupState() {
     const text = content.trim()
     if (!text) fail('messageRequired')
     if (text.length > 20_000) fail('messageTooLong')
+    // Discussion runs start the CLI inside the bound directory; without one the
+    // group stays manageable but every execution request is blocked explicitly.
+    if (group.hosted === true && !group.projectPath) fail('directoryRequired')
     if (recipients.some(id => !group.members.some(member => member.id === id)))
       fail('invalidRecipient')
     const selected = group.members.filter(member =>
-      recipients.length ? recipients.includes(member.id) : member.enabled
+      recipients.length ? recipients.includes(member.id) : member.enabled && !member.removed
     )
     if (!selected.length) fail('recipientsRequired')
+    if (selected.some(member => member.removed)) fail('memberRemoved')
     if (selected.some(member => !member.enabled)) fail('recipientPaused')
     if (
       selected.some(member =>
@@ -818,6 +866,118 @@ function createAgentGroupState() {
     }
   }
 
+  async function inviteMembers(
+    groupId: string,
+    inputs: Array<{ engineId: string; role: string; name?: string }>
+  ): Promise<void> {
+    operationError.value = null
+    const group = getGroup(groupId)
+    if (!group || deleting.has(group.id)) fail('groupMissing')
+    if (!inputs.length || inputs.length > MAX_MEMBERS) fail('membersRequired')
+    for (const input of inputs) eligibleEngine(input.engineId, group)
+    // Legacy groups keep the one-member-per-engine invariant; hosted groups
+    // allow several roles on the same installation, each with its own session.
+    if (group.hosted !== true) {
+      const activeEngines = new Set(
+        group.members.filter(member => !member.removed).map(member => member.engineId)
+      )
+      if (inputs.some(input => activeEngines.has(input.engineId))) fail('duplicateEngine')
+    }
+    // Soft-deleted members stay in the snapshot for attribution, so the total
+    // record count is what the persistence limit sees.
+    if (group.members.length + inputs.length > MAX_MEMBERS) fail('membersRequired')
+    const added: AgentGroupMember[] = inputs.map(({ engineId, role, name }) => ({
+      id: uuid(),
+      engineId,
+      name: memberDisplayName(engineId, name),
+      role: role.trim().slice(0, 160),
+      enabled: true,
+      lastDeliveredSeq: 0,
+    }))
+    group.members.push(...added)
+    try {
+      await persist(group.id)
+    } catch (cause) {
+      const addedIds = new Set(added.map(member => member.id))
+      group.members = group.members.filter(member => !addedIds.has(member.id))
+      setError(cause)
+      // Another member's checkpoint may have observed the tentative records.
+      // Retry Save always writes the rolled-back, dispatchable state.
+      if (!deleting.has(group.id)) scheduleCheckpoint(group.id)
+      throw cause
+    }
+  }
+
+  async function updateMember(
+    groupId: string,
+    memberId: string,
+    patch: { name?: string; role?: string }
+  ): Promise<void> {
+    operationError.value = null
+    const group = getGroup(groupId)
+    const member = group?.members.find(item => item.id === memberId)
+    if (!group || !member || deleting.has(group.id)) fail('memberMissing')
+    const name = patch.name?.trim()
+    const role = patch.role?.trim()
+    if (name !== undefined && !name) fail('memberNameRequired')
+    if (name !== undefined && name.length > 80) fail('memberNameTooLong')
+    if (role !== undefined && role.length > 160) fail('roleTooLong')
+    if (name === undefined && role === undefined) return
+    const previous = { name: member.name, role: member.role }
+    if (name !== undefined) member.name = name
+    if (role !== undefined) member.role = role
+    try {
+      await persist(group.id)
+    } catch (cause) {
+      member.name = previous.name
+      member.role = previous.role
+      setError(cause)
+      if (!deleting.has(group.id)) scheduleCheckpoint(group.id)
+      throw cause
+    }
+  }
+
+  async function removeMember(groupId: string, memberId: string): Promise<void> {
+    operationError.value = null
+    const group = getGroup(groupId)
+    const member = group?.members.find(item => item.id === memberId)
+    if (!group || !member || deleting.has(group.id)) fail('memberMissing')
+    if (member.removed) return
+    // Stopping first drops the native session so a removed member cannot keep
+    // running; history keeps the copied author names for attribution.
+    for (const run of group.runs) {
+      if (run.memberId === memberId && ACTIVE_AGENT_RUN_STATUSES.has(run.status))
+        stopRun(group, run)
+    }
+    member.removed = true
+    try {
+      await persist(group.id)
+    } catch (cause) {
+      delete member.removed
+      setError(cause)
+      if (!deleting.has(group.id)) scheduleCheckpoint(group.id)
+      throw cause
+    }
+  }
+
+  async function setGroupDirectory(groupId: string, projectPath: string): Promise<void> {
+    operationError.value = null
+    const group = getGroup(groupId)
+    if (!group || deleting.has(group.id)) fail('groupMissing')
+    const path = projectPath.trim()
+    if (path.length > 2048 || !isAbsoluteProjectPath(path)) fail('pathAbsolute')
+    const previous = group.projectPath
+    group.projectPath = path
+    try {
+      await persist(group.id)
+    } catch (cause) {
+      group.projectPath = previous
+      setError(cause)
+      if (!deleting.has(group.id)) scheduleCheckpoint(group.id)
+      throw cause
+    }
+  }
+
   function stopRun(group: AgentGroup, run: AgentGroupRun): void {
     if (!ACTIVE_AGENT_RUN_STATUSES.has(run.status)) return
     run.status = 'stopped'
@@ -852,6 +1012,57 @@ function createAgentGroupState() {
     operationError.value = null
   }
 
+  async function loadContacts(): Promise<void> {
+    const saved = await storage.getItem<AgentContact[]>(CONTACTS_KEY)
+    contacts.value = Array.isArray(saved)
+      ? saved
+          .filter(
+            item =>
+              !!item &&
+              typeof item.id === 'string' &&
+              typeof item.engineId === 'string' &&
+              typeof item.name === 'string' &&
+              typeof item.role === 'string'
+          )
+          .slice(0, MAX_CONTACTS)
+      : []
+  }
+
+  async function saveContacts(): Promise<void> {
+    await storage.setItem(
+      CONTACTS_KEY,
+      contacts.value.map(({ id, engineId, name, role }) => ({ id, engineId, name, role }))
+    )
+  }
+
+  async function upsertContact(input: {
+    engineId: string
+    name: string
+    role: string
+  }): Promise<AgentContact> {
+    operationError.value = null
+    const name = input.name.trim()
+    if (!name) fail('memberNameRequired')
+    if (name.length > 80) fail('memberNameTooLong')
+    const role = input.role.trim()
+    if (role.length > 160) fail('roleTooLong')
+    if (!input.engineId) fail('engineUnavailable', { name: input.engineId })
+    const existing = contacts.value.find(
+      item => item.engineId === input.engineId && item.name === name && item.role === role
+    )
+    if (existing) return existing
+    if (contacts.value.length >= MAX_CONTACTS) fail('contactsTooMany')
+    const contact: AgentContact = { id: uuid(), engineId: input.engineId, name, role }
+    contacts.value.push(contact)
+    await saveContacts()
+    return contact
+  }
+
+  async function removeContact(contactId: string): Promise<void> {
+    contacts.value = contacts.value.filter(item => item.id !== contactId)
+    await saveContacts()
+  }
+
   return reactive({
     groups,
     currentGroupId,
@@ -859,6 +1070,7 @@ function createAgentGroupState() {
     activeRuns,
     engineOptions,
     approvals,
+    contacts,
     loading,
     initialized,
     saving,
@@ -871,8 +1083,15 @@ function createAgentGroupState() {
     createGroup,
     deleteGroup,
     sendMessage,
+    sendToGroup,
     retryRun,
     toggleMember,
+    inviteMembers,
+    updateMember,
+    removeMember,
+    setGroupDirectory,
+    upsertContact,
+    removeContact,
     stopMember,
     stopGroup,
     decideApproval,

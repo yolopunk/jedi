@@ -52,9 +52,12 @@ use crate::api::hosts::{
 };
 use crate::api::memory::{memory_delete, memory_list, memory_recall, memory_save};
 use crate::api::os::{get_os_info, SystemState};
+use crate::api::personal_tasks::{personal_tasks, TaskService};
 use crate::api::podcast::{
-  fetch_episodes, fetch_rss_channel, get_subscriptions, import_opml, refresh_subscription,
-  remove_subscription, resolve_xiaoyuzhou_podcast, save_subscription,
+  fetch_episodes, fetch_rss_channel, get_subscriptions, import_opml, podcast_exit_flush_done,
+  podcast_local_episodes, podcast_playback, podcast_recent_updates, podcast_refresh_states,
+  refresh_podcast_library, refresh_subscription, remove_subscription, resolve_xiaoyuzhou_podcast,
+  save_subscription,
 };
 use crate::api::screenshot::{
   get_capture_hotkey, list_screenshots, read_image_data_url, screenshot_begin, screenshot_cancel,
@@ -189,6 +192,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     .manage(models_dev_manager_state)
     // Agent pool state and durable group snapshots
     .manage(agent_group_manager_state)
+    .manage(TaskService::default())
     .manage(DetectorState::new())
     .manage(ProcManState(std::sync::Arc::new(tokio::sync::Mutex::new(
       std::collections::HashMap::new(),
@@ -225,6 +229,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       }
 
       let _window = win_builder.center().build()?;
+      TaskService::start(app.handle().clone());
 
       config::app::load_tray_config(app);
 
@@ -299,6 +304,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       fetch_episodes,
       import_opml,
       resolve_xiaoyuzhou_podcast,
+      podcast_playback,
+      podcast_exit_flush_done,
+      podcast_local_episodes,
+      podcast_recent_updates,
+      podcast_refresh_states,
+      refresh_podcast_library,
       // AI Chat 安全审计日志 commands
       log_security_event,
       query_security_logs,
@@ -337,6 +348,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       agent_proc_kill,
       // Local Agent group persistence (complete camelCase JSON snapshots)
       list_agent_groups,
+      personal_tasks,
       save_agent_group,
       delete_agent_group,
       // Web access tools (AI agent)
@@ -437,6 +449,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       #[cfg(not(debug_assertions))]
       if code.is_none() {
         api.prevent_exit();
+      }
+
+      // 仅延迟明确退出，保留关闭到托盘和框架重启行为。
+      if let Some(exit_code) = *code {
+        if exit_code != tauri::RESTART_EXIT_CODE
+          && crate::api::podcast::defer_playback_exit(_app_handle, exit_code)
+        {
+          api.prevent_exit();
+          return;
+        }
       }
 
       // 截屏会话收尾：停掉录屏线程（产出文件）、拆除覆盖窗与临时帧

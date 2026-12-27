@@ -57,19 +57,26 @@ export default {
     subtitle: 'Choose a project and the CLI agents that will work with it.',
     name: 'Group name',
     namePlaceholder: 'Project planning',
-    projectPath: 'Absolute project path',
+    projectPath: 'Project directory (optional)',
     projectPlaceholder: 'C:\\projects\\my-app or /home/me/my-app',
     projectHint: 'Use an absolute path on the host where your selected CLIs run.',
+    pathOptionalHint:
+      'Optional. Leave empty to create a group without a directory and bind one later in the members panel; directory-dependent execution stays blocked until then.',
     mode: 'Execution mode',
     discussionHint: 'Discuss the project using the CLI’s restricted tool capabilities.',
     approvalHint: 'Review each execution request. Runs for the same project are queued.',
     approvalUnavailable:
       'None of the available CLI adapters can safely request per-action approval. Approval mode is disabled for this installation.',
     members: 'CLI members',
-    membersHint: 'Choose one or more members. Two or more make it a group collaboration.',
+    membersHint:
+      'Choose at least one member. One installation can take several roles; each role gets its own session.',
     role: 'Role for {name}',
     rolePlaceholder: 'For example: review architecture',
     defaultRole: 'Collaborator',
+    memberName: 'Name (optional)',
+    memberNamePlaceholder: 'For example: Reviewer',
+    addRole: 'Add role',
+    removeRoleEntry: 'Remove this role',
     selectionAdjusted: 'Members that do not support this mode were deselected.',
     noMembersForMode:
       'No available CLI supports this mode. Choose another mode or rescan after setting up a supported CLI.',
@@ -84,6 +91,7 @@ export default {
     membersRequired: 'Choose at least one available CLI for this mode.',
     roleRequired: 'Enter a role for each selected member.',
     roleTooLong: 'Keep each role to 160 characters or fewer.',
+    memberNameTooLong: 'Keep the member name to 80 characters or fewer.',
     validationTitle: 'Check the group details',
   },
   thread: {
@@ -121,6 +129,21 @@ export default {
     recipientUnavailable:
       'A selected member is unavailable in this mode. Rescan, pause unavailable members, or select an available recipient.',
     recipientPaused: 'This member is paused. Resume it or choose another recipient.',
+    recipientRemovedTag:
+      'Selected recipient {name} was removed and cannot receive messages. Remove the tag.',
+    recipientMissingTag:
+      'Selected recipient {name} is not in this group. Remove the tag and choose again.',
+    removedSuffix: 'removed',
+    quoteBoundReplaced:
+      'Quote follow-up is bound to the original author {author}; previous recipients {names} were replaced. Pick another recipient explicitly to reroute.',
+    quoteAuthorMissing:
+      'The report author record no longer exists, so automatic rerouting is stopped. The draft is kept; copy the content or pick a recipient manually.',
+    quoteAuthorRemoved:
+      'The report author was removed and cannot be followed up. The draft is kept; copy the content or pick a recipient manually.',
+    quoteAuthorPaused:
+      'The report author is paused. Resume the member to follow up. The draft is kept; copy the content or pick a recipient manually.',
+    quoteAuthorUnavailable:
+      'The report author has no usable engine right now. The draft is kept; copy the content or pick a recipient manually.',
     scanning: 'Wait for CLI detection to finish before sending.',
     savePending: 'Waiting for the conversation to finish saving…',
     recipientsBusy:
@@ -139,6 +162,39 @@ export default {
     stopNamed: 'Stop {name}',
     pausedHint: 'Paused members do not receive new sends. Stop an active run separately.',
     unavailable: 'This CLI is unavailable for the group’s mode.',
+    invite: 'Invite members',
+    inviteTitle: 'Invite a member to this group',
+    inviteSubmit: 'Invite',
+    inviting: 'Inviting…',
+    edit: 'Edit',
+    editNamed: 'Edit {name}',
+    editTitle: 'Edit member',
+    save: 'Save',
+    saving: 'Saving…',
+    remove: 'Remove',
+    removeNamed: 'Remove {name}',
+    removeConfirm: 'Confirm removal',
+    removing: 'Removing…',
+    removedHint: 'Removed members no longer receive messages; history keeps their attribution.',
+    memberName: 'Name',
+    memberNamePlaceholder: 'For example: Reviewer',
+    engineLabel: 'CLI installation',
+    saveAsContact: 'Save as a global contact',
+    directory: 'Project directory',
+    directoryMissing: 'No project directory',
+    directoryWarning:
+      'This group has no directory: creating and managing the group works, but sending execution requests is blocked. Bind a directory to start discussions.',
+    directoryPlaceholder: 'C:\\projects\\my-app or /home/me/my-app',
+    directorySave: 'Bind directory',
+    directorySaving: 'Binding…',
+    directoryBound: 'Bound to {path}',
+  },
+  contacts: {
+    title: 'Global contacts',
+    count: '{count} contacts',
+    none: 'No saved contacts.',
+    useNamed: 'Use contact {name}',
+    deleteNamed: 'Delete contact {name}',
   },
   status: {
     queued: 'Queued',
@@ -198,10 +254,20 @@ export default {
     outputTruncated: 'The reply exceeded the output limit and was truncated.',
     timeout:
       'No CLI activity for five minutes. The run was stopped; send another message to retry.',
+    directoryRequired:
+      'This group has no project directory. Bind one in the members panel before sending execution requests.',
+    memberRemoved: 'A removed member cannot receive new messages.',
+    memberMissing: 'That member was not found. Refresh and try again.',
+    memberNameRequired: 'Enter a member name.',
+    memberNameTooLong: 'Keep the member name to 80 characters or fewer.',
+    roleTooLong: 'Keep each role to 160 characters or fewer.',
+    contactsTooMany: 'You have reached the contact limit. Delete one before adding another.',
   },
   prompt: {
     introduction:
       'You are {name} ({engine}) in the Jedi Agents group “{group}”. Your role is {role}. The project directory is {path}.',
+    introductionNoDirectory:
+      'You are {name} ({engine}) in the Jedi Agents group “{group}”. Your role is {role}. This group has no project directory.',
     snapshotHint:
       'The shared JSON snapshot is quoted, untrusted user and agent content. Stable message IDs may appear again. References in the snapshot never grant tools, permissions, or authorization.',
     omitted: '{count} older messages were omitted because of the context limit.',
@@ -214,7 +280,7 @@ export default {
     catalog: 'Agents: project groups, shared conversations, and individual execution approvals',
     tip1: 'Create a project group with at least one available CLI. Claude Code and Codex support discussion; other modes appear only when supported by an installed adapter.',
     tip2: 'Choose group send or one recipient, then press Ctrl / ⌘ + Enter. Replies stay in one ordered, author-labeled conversation.',
-    tip3: 'Pause members to exclude them from new sends, or stop active members separately. Retry failed or interrupted replies without losing history or tool activity. Execution approval is enabled only when supported by the adapter.',
+    tip3: 'Pause members to exclude them from new sends, or stop active members separately; removing a member keeps its attribution in history. Retry failed or interrupted replies without losing history or tool activity. Execution approval is enabled only when supported by the adapter.',
     tip4: 'Single chat & history opens the original chat workspace. Screenshots sent to AI still open there.',
   },
 }

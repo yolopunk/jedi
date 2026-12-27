@@ -29,7 +29,14 @@
                 <time v-if="row.timestamp" :datetime="row.message.createdAt" :title="row.timestamp.full">{{ row.timestamp.short }}</time>
               </div>
               <p v-if="row.message.role === 'user'" class="message-recipients">{{ recipientLabel(row.message) }}</p>
-              <div v-if="row.message.content" class="agents-markdown" v-html="row.html"></div>
+              <template v-if="row.message.delivery">
+                <!-- 只凭稳定 runId 定位任务记录，不携带群名、正文或项目路径 -->
+                <button class="agents-button quiet" type="button" @click="openTaskCenter('', undefined, row.message.runId)">
+                  {{ t('taskInbox.source') }} · {{ row.message.delivery }}
+                </button>
+                <pre class="report-content">{{ row.message.content }}</pre>
+              </template>
+              <div v-else-if="row.message.content" class="agents-markdown" v-html="row.html"></div>
               <p v-else-if="row.active" class="message-pending">{{ t('agents.thread.pending') }}</p>
               <div v-if="row.run" class="message-run-meta">
                 <span class="agents-badge" :class="runStatusClass(row.run)" data-testid="agents-message-run-status">
@@ -49,6 +56,12 @@
                 </ul>
               </details>
               <div v-if="row.message.content || row.retryable" class="message-actions">
+                <button v-if="row.message.content" class="agents-button quiet" type="button" @click="emit('quote', row.message)">
+                  {{ t('taskInbox.quote') }}
+                </button>
+                <button v-if="row.message.content" class="agents-button quiet" type="button" @click="openTaskCenter(row.message.content, group.id)">
+                  {{ t('taskInbox.schedule') }}
+                </button>
                 <button
                   v-if="row.message.content"
                   type="button"
@@ -103,6 +116,8 @@ import {
 } from '@mdi/js'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { conversationRows, openTaskCenter, taskRevision } from '@/agent/taskInbox'
+import { personalTasks, type Run } from '@/api/personalTasks'
 import type { AgentEngineOption, AgentGroup, AgentGroupMessage } from '@/types/agents'
 import { renderSafe, sharedMd } from '@/utils/markdown'
 import { engineSupportsMode, isActiveRun, runStatusClass } from './agent-ui'
@@ -114,7 +129,27 @@ const props = defineProps<{
   scanning: boolean
   retryingRunIds: string[]
 }>()
-const emit = defineEmits<{ retryRun: [groupId: string, runId: string] }>()
+const emit = defineEmits<{
+  retryRun: [groupId: string, runId: string]
+  quote: [message: AgentGroupMessage]
+}>()
+const deliveries = ref<Run[]>([])
+watch(
+  [() => props.group.id, taskRevision],
+  async ([groupId], _, cleanup) => {
+    let current = true
+    cleanup(() => {
+      current = false
+    })
+    try {
+      const rows = await personalTasks<Run[]>({ op: 'deliveries', groupId })
+      if (current) deliveries.value = rows
+    } catch {
+      // Legacy browser previews can still show local conversation history.
+    }
+  },
+  { immediate: true }
+)
 const { t, locale } = useI18n()
 const scrollElement = ref<HTMLElement | null>(null)
 const nearBottom = ref(true)
@@ -138,35 +173,33 @@ const messages = computed(() => {
   const members = new Map(props.group.members.map(member => [member.id, member]))
   const engines = new Map(props.engines.map(engine => [engine.id, engine]))
   const busyMembers = new Set(props.group.runs.filter(isActiveRun).map(run => run.memberId))
-  return [...props.group.messages]
-    .sort((a, b) => a.seq - b.seq)
-    .map(message => {
-      let cached = renderCache.get(message.id)
-      if (!cached || cached.content !== message.content) {
-        cached = { content: message.content, html: renderSafe(sharedMd, message.content) }
-        renderCache.set(message.id, cached)
-      }
-      const run = message.runId ? runs.get(message.runId) : undefined
-      const member = message.authorId ? members.get(message.authorId) : undefined
-      const retryable =
-        !!run &&
-        ['failed', 'stopped', 'interrupted'].includes(run.status) &&
-        props.group.messages.some(item => item.id === run.triggerMessageId && item.role === 'user')
-      return {
-        retryable,
-        canRetry:
-          retryable &&
-          !!member?.enabled &&
-          !busyMembers.has(member.id) &&
-          engineSupportsMode(engines.get(member.engineId), props.group.executionMode),
-        message,
-        run,
-        active: isActiveRun(run),
-        member: message.authorId ? members.get(message.authorId) : undefined,
-        html: cached.html,
-        timestamp: formatTimestamp(message.createdAt),
-      }
-    })
+  return conversationRows(props.group, deliveries.value).map(message => {
+    let cached = renderCache.get(message.id)
+    if (!cached || cached.content !== message.content) {
+      cached = { content: message.content, html: renderSafe(sharedMd, message.content) }
+      renderCache.set(message.id, cached)
+    }
+    const run = message.runId ? runs.get(message.runId) : undefined
+    const member = message.authorId ? members.get(message.authorId) : undefined
+    const retryable =
+      !!run &&
+      ['failed', 'stopped', 'interrupted'].includes(run.status) &&
+      props.group.messages.some(item => item.id === run.triggerMessageId && item.role === 'user')
+    return {
+      retryable,
+      canRetry:
+        retryable &&
+        !!member?.enabled &&
+        !busyMembers.has(member.id) &&
+        engineSupportsMode(engines.get(member.engineId), props.group.executionMode),
+      message,
+      run,
+      active: isActiveRun(run),
+      member: message.authorId ? members.get(message.authorId) : undefined,
+      html: cached.html,
+      timestamp: formatTimestamp(message.createdAt),
+    }
+  })
 })
 
 async function copyMessage(message: AgentGroupMessage): Promise<void> {
@@ -229,6 +262,7 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.report-content { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.7; margin-top: 8px; }
 .thread-wrapper { position: relative; display: flex; flex: 1; min-height: 0; min-width: 0; }
 .message-scroll { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; padding: 25px 26px 34px; scroll-padding: 20px; }
 .message-scroll:focus-visible { outline-offset: -3px; }

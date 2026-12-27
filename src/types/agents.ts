@@ -17,6 +17,8 @@ export interface AgentGroupMember {
   enabled: boolean
   nativeSessionId?: string
   lastDeliveredSeq: number
+  /** Soft-deleted members keep message attribution but never receive dispatches. */
+  removed?: boolean
 }
 
 export interface AgentGroupMessage {
@@ -63,13 +65,29 @@ export interface AgentGroup {
   createdAt: string
   updatedAt: string
   revision: number
+  /**
+   * Groups created under the hosted model: members are named roles that may
+   * share one engine installation, and the project directory is optional.
+   * Legacy groups keep the field absent and their original invariants.
+   */
+  hosted?: boolean
 }
 
 export interface CreateAgentGroupInput {
   name: string
+  /** Absolute project path; hosted groups may pass '' to bind a directory later. */
   projectPath: string
   executionMode: AgentExecutionMode
-  members: Array<{ engineId: string; role: string }>
+  hosted?: boolean
+  members: Array<{ engineId: string; role: string; name?: string }>
+}
+
+/** Saved contact: a named role bound to one engine installation (install + host). */
+export interface AgentContact {
+  id: string
+  engineId: string
+  name: string
+  role: string
 }
 
 export interface PendingAgentApproval {

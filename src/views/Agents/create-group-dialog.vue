@@ -70,7 +70,6 @@
               autocomplete="off"
               spellcheck="false"
               maxlength="2048"
-              required
               :placeholder="t('agents.create.projectPlaceholder')"
               :disabled="submitting"
               :aria-invalid="!!errors.path"
@@ -78,7 +77,7 @@
               data-testid="agents-create-path"
               @input="delete errors.path"
             />
-            <p id="agents-path-hint" class="agents-field-hint">{{ t('agents.create.projectHint') }}</p>
+            <p id="agents-path-hint" class="agents-field-hint">{{ t('agents.create.pathOptionalHint') }}</p>
             <p v-if="errors.path" id="agents-path-error" class="agents-field-error">{{ errors.path }}</p>
           </div>
 
@@ -162,27 +161,78 @@
                   >{{ t(engineStatusKey(engine, executionMode)) }}</span>
                 </label>
                 <div v-if="selectedIds.includes(engine.id)" class="engine-role">
-                  <label class="agents-field-label" :for="roleInputId(engine.id)">
-                    {{ t('agents.create.role', { name: engine.name }) }}
-                  </label>
-                  <input
-                    :id="roleInputId(engine.id)"
-                    v-model="roles[engine.id]"
-                    class="agents-input"
-                    type="text"
-                    maxlength="160"
-                    required
-                    :placeholder="t('agents.create.rolePlaceholder')"
-                    :aria-invalid="!!errors.roles"
-                    :aria-describedby="errors.roles ? 'agents-roles-error' : undefined"
-                    data-testid="agents-engine-role"
-                    @input="delete errors.roles"
-                  />
+                  <div
+                    v-for="(entry, index) in entries[engine.id]"
+                    :key="index"
+                    class="role-entry"
+                    :data-testid="`agents-role-entry-${engine.id}`"
+                  >
+                    <div class="role-field">
+                      <label class="agents-field-label" :for="nameInputId(engine.id, index)">
+                        {{ t('agents.create.memberName') }}
+                      </label>
+                      <input
+                        :id="nameInputId(engine.id, index)"
+                        v-model="entry.name"
+                        class="agents-input"
+                        type="text"
+                        autocomplete="off"
+                        maxlength="80"
+                        :placeholder="t('agents.create.memberNamePlaceholder')"
+                        :disabled="submitting"
+                        :aria-invalid="!!errors.memberNames"
+                        :aria-describedby="errors.memberNames ? 'agents-member-names-error' : undefined"
+                        data-testid="agents-engine-member-name"
+                        @input="delete errors.memberNames"
+                      />
+                    </div>
+                    <div class="role-field">
+                      <label class="agents-field-label" :for="roleInputId(engine.id, index)">
+                        {{ t('agents.create.role', { name: engine.name }) }}
+                      </label>
+                      <input
+                        :id="roleInputId(engine.id, index)"
+                        v-model="entry.role"
+                        class="agents-input"
+                        type="text"
+                        maxlength="160"
+                        required
+                        :placeholder="t('agents.create.rolePlaceholder')"
+                        :disabled="submitting"
+                        :aria-invalid="!!errors.roles"
+                        :aria-describedby="errors.roles ? 'agents-roles-error' : undefined"
+                        data-testid="agents-engine-role"
+                        @input="delete errors.roles"
+                      />
+                    </div>
+                    <button
+                      v-if="entries[engine.id].length > 1"
+                      type="button"
+                      class="agents-icon-button quiet role-remove"
+                      :aria-label="t('agents.create.removeRoleEntry')"
+                      :disabled="submitting"
+                      :data-testid="`agents-remove-role-${engine.id}`"
+                      @click="removeRoleEntry(engine.id, index)"
+                    >
+                      <v-icon :icon="mdiClose" size="16" aria-hidden="true" />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    class="agents-button quiet add-role"
+                    :disabled="submitting"
+                    :data-testid="`agents-add-role-${engine.id}`"
+                    @click="addRoleEntry(engine.id)"
+                  >
+                    <v-icon :icon="mdiPlus" size="15" aria-hidden="true" />
+                    {{ t('agents.create.addRole') }}
+                  </button>
                 </div>
               </div>
             </div>
             <p v-if="errors.members" class="agents-field-error">{{ errors.members }}</p>
             <p v-if="errors.roles" id="agents-roles-error" class="agents-field-error">{{ errors.roles }}</p>
+            <p v-if="errors.memberNames" id="agents-member-names-error" class="agents-field-error">{{ errors.memberNames }}</p>
             <p v-if="!scanning && !availableEngines.length" class="agents-field-hint no-supported-engines">
               {{ t('agents.create.noMembersForMode') }}
             </p>
@@ -242,7 +292,7 @@ const name = ref('')
 const projectPath = ref('')
 const executionMode = ref<AgentExecutionMode>('discussion')
 const selectedIds = ref<string[]>([])
-const roles = reactive<Record<string, string>>({})
+const entries = reactive<Record<string, Array<{ name: string; role: string }>>>({})
 const errors = reactive<Record<string, string>>({})
 const selectionAdjusted = ref(false)
 const nameInput = ref<HTMLInputElement | null>(null)
@@ -261,7 +311,7 @@ watch(
     selectedIds.value = []
     selectionAdjusted.value = false
     for (const key of Object.keys(errors)) delete errors[key]
-    for (const key of Object.keys(roles)) delete roles[key]
+    for (const key of Object.keys(entries)) delete entries[key]
   }
 )
 
@@ -274,6 +324,7 @@ watch(
     const remaining = selectedIds.value.filter(id => allowed.has(id))
     if (remaining.length !== selectedIds.value.length) {
       selectedIds.value = remaining
+      for (const key of Object.keys(entries)) if (!allowed.has(key)) delete entries[key]
       selectionAdjusted.value = true
     }
     delete errors.members
@@ -281,19 +332,40 @@ watch(
   { deep: true }
 )
 
-function roleInputId(engineId: string): string {
-  return `agents-role-${encodeURIComponent(engineId)}`
+function nameInputId(engineId: string, index: number): string {
+  return `agents-member-name-${encodeURIComponent(engineId)}-${index}`
+}
+
+function roleInputId(engineId: string, index: number): string {
+  return `agents-role-${encodeURIComponent(engineId)}-${index}`
 }
 
 function toggleEngine(engineId: string, checked: boolean): void {
   selectionAdjusted.value = false
   delete errors.members
+  delete errors.roles
+  delete errors.memberNames
   if (checked) {
     if (!selectedIds.value.includes(engineId)) selectedIds.value.push(engineId)
-    if (!roles[engineId]) roles[engineId] = t('agents.create.defaultRole')
+    if (!entries[engineId]) entries[engineId] = [{ name: '', role: t('agents.create.defaultRole') }]
   } else {
     selectedIds.value = selectedIds.value.filter(id => id !== engineId)
+    delete entries[engineId]
   }
+}
+
+function addRoleEntry(engineId: string): void {
+  const list = entries[engineId]
+  if (!list) return
+  list.push({ name: '', role: t('agents.create.defaultRole') })
+  delete errors.roles
+}
+
+function removeRoleEntry(engineId: string, index: number): void {
+  const list = entries[engineId]
+  if (!list || list.length <= 1) return
+  list.splice(index, 1)
+  delete errors.roles
 }
 
 function modeAvailable(mode: AgentExecutionMode): boolean {
@@ -307,15 +379,22 @@ async function submit(): Promise<void> {
   const path = projectPath.value.trim()
   if (!groupName) errors.name = t('agents.create.nameRequired')
   else if (groupName.length > 80) errors.name = t('agents.create.nameTooLong')
-  if (!path) errors.path = t('agents.create.pathRequired')
-  else if (!isAbsoluteProjectPath(path)) errors.path = t('agents.create.pathAbsolute')
+  if (path && !isAbsoluteProjectPath(path)) errors.path = t('agents.create.pathAbsolute')
   const members = selectedIds.value
     .filter(id => availableEngines.value.some(engine => engine.id === id))
-    .map(engineId => ({ engineId, role: (roles[engineId] || '').trim() }))
-  if (!members.length) errors.members = t('agents.create.membersRequired')
+    .flatMap(engineId =>
+      (entries[engineId] ?? []).map(entry => ({
+        engineId,
+        name: entry.name.trim(),
+        role: entry.role.trim(),
+      }))
+    )
+  if (!members.length || members.length > 16) errors.members = t('agents.create.membersRequired')
   if (members.some(member => !member.role)) errors.roles = t('agents.create.roleRequired')
   else if (members.some(member => member.role.length > 160))
     errors.roles = t('agents.create.roleTooLong')
+  if (members.some(member => member.name.length > 80))
+    errors.memberNames = t('agents.create.memberNameTooLong')
   if (Object.keys(errors).length) {
     await nextTick()
     const invalid = formElement.value?.querySelector<HTMLInputElement>('[aria-invalid="true"]')
@@ -330,6 +409,7 @@ async function submit(): Promise<void> {
     name: groupName,
     projectPath: path,
     executionMode: executionMode.value,
+    hosted: true,
     members,
   })
 }
@@ -366,9 +446,13 @@ async function submit(): Promise<void> {
 .engine-identity strong { display: block; font-size: 12px; font-weight: 600; }
 .engine-identity > span { display: block; font-size: 11px; color: var(--text-muted); overflow-wrap: anywhere; }
 .engine-status { max-width: 180px; }
-.engine-role { padding: 0 12px 13px 48px; }
-.engine-role .agents-field-label { font-size: 11px; color: var(--text-muted); }
-.engine-role input { font-size: 12px; }
+.engine-role { padding: 0 12px 13px 48px; display: flex; flex-direction: column; gap: 10px; }
+.role-entry { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 8px; align-items: end; }
+.role-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.role-field .agents-field-label { font-size: 11px; color: var(--text-muted); }
+.role-field input { font-size: 12px; }
+.role-remove { margin-bottom: 2px; flex-shrink: 0; }
+.add-role { align-self: flex-start; min-height: 30px; padding: 4px 8px; font-size: 11px; }
 .validation-summary { color: var(--danger); font-size: 12px; font-weight: 600; }
 .scan-notice, .empty-engines { padding: 12px; color: var(--text-muted); background: var(--bg-elevated); border-radius: var(--radius-control); font-size: 12px; }
 .no-supported-engines { color: var(--warning); }
@@ -381,5 +465,7 @@ async function submit(): Promise<void> {
   .mode-options { grid-template-columns: minmax(0, 1fr); }
   .engine-label { gap: 8px; }
   .engine-status { margin-left: 26px; max-width: calc(100% - 26px); }
+  .role-entry { grid-template-columns: minmax(0, 1fr); }
+  .role-remove { justify-self: start; }
 }
 </style>

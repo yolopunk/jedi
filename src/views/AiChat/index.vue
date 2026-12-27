@@ -215,6 +215,9 @@
 
           <!-- 统一胶囊容器 -->
           <div class="input-bar">
+            <button class="toolbar-btn" type="button" :title="t('taskInbox.schedule')" :aria-label="t('taskInbox.schedule')" @click="openTaskCenter(inputText.trim())">
+              <v-icon :icon="mdiCalendarClockOutline" size="17" />
+            </button>
             <!-- 左侧工具栏 -->
             <button class="toolbar-btn" @click="openCommandPalette" :title="t('chatWorkspace.commands')" :aria-label="t('chatWorkspace.commands')">
               <span>/</span>
@@ -394,6 +397,41 @@
 
     <!-- Skills management -->
     <SkillsManagerDialog v-model="showSkillsManager" />
+
+    <!-- /agent external-engine working directory prompt (restricted discussion
+         tasks must declare an absolute cwd; nothing runs without one) -->
+    <Teleport to="body">
+      <div v-if="agentCwdPrompt.show" class="cwd-scrim" @click.self="cancelAgentCwdPrompt">
+        <div class="cwd-dialog" role="dialog" aria-modal="true" :aria-label="t('agentPool.cwdTitle')">
+          <h2 class="cwd-title">{{ t('agentPool.cwdTitle') }}</h2>
+          <p class="cwd-engine">{{ t('agentPool.cwdEngine', { engine: agentCwdPrompt.engineName }) }}</p>
+          <p class="cwd-hint">{{ t('agentPool.cwdHint') }}</p>
+          <input
+            ref="agentCwdInputRef"
+            v-model="agentCwdPrompt.value"
+            class="cwd-input"
+            type="text"
+            spellcheck="false"
+            :placeholder="t('agentPool.cwdPlaceholder')"
+            :aria-label="t('agentPool.cwdPlaceholder')"
+            @keydown.enter.prevent="confirmAgentCwdPrompt"
+            @keydown.esc.prevent="cancelAgentCwdPrompt"
+          />
+          <p v-if="agentCwdPrompt.error" class="cwd-error">{{ agentCwdPrompt.error }}</p>
+          <div class="cwd-actions">
+            <button type="button" class="cwd-btn" @click="cancelAgentCwdPrompt">{{ t('common.cancel') }}</button>
+            <button
+              type="button"
+              class="cwd-btn primary"
+              :disabled="!agentCwdPrompt.value.trim()"
+              @click="confirmAgentCwdPrompt"
+            >
+              {{ t('agentPool.cwdRun') }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -401,6 +439,7 @@
 import {
   mdiAccountGroupOutline,
   mdiArrowTopRight,
+  mdiCalendarClockOutline,
   mdiHistory,
   mdiLanConnect,
   mdiPlus,
@@ -408,9 +447,13 @@ import {
   mdiTuneVariant,
 } from '@mdi/js'
 import { convertFileSrc } from '@tauri-apps/api/core'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { StartTaskError } from '@/agent/hub/startTask'
+import { isAbsoluteTaskCwd } from '@/agent/hub/taskCapabilities'
+import type { EngineDescriptor } from '@/agent/hub/types'
 import { listSkillCommands, type SlashCommand } from '@/agent/slashCommands'
+import { isReportSchedule, openTaskCenter } from '@/agent/taskInbox'
 import { setOnWorkerCompleteCallback, useAgentPool } from '@/agent/useAgentPool'
 import AttachmentMenu from '@/components/AttachmentMenu.vue'
 import AgentPoolPanel from '@/components/agent/AgentPoolPanel.vue'
@@ -418,6 +461,7 @@ import CommandPalette from '@/components/CommandPalette.vue'
 import { useTwoStepConfirm } from '@/composables/useTwoStepConfirm'
 import { useAgentStore } from '@/stores/agent'
 import { useAgentHubStore } from '@/stores/agentHub'
+import { useAgentPoolStore } from '@/stores/agentPool'
 import { useAiChatStore } from '@/stores/aiChat'
 import { useMcpClientStore } from '@/stores/mcpClient'
 import { useModelsDevStore } from '@/stores/modelsDev'
@@ -442,6 +486,7 @@ const agentStore = useAgentStore()
 const agentHubStore = useAgentHubStore()
 const modelsDevStore = useModelsDevStore()
 const providerConfigStore = useProviderConfigStore()
+const poolStore = useAgentPoolStore()
 
 // UI State
 const screenshotTasks = [
@@ -847,6 +892,13 @@ function handleKeydown(event: KeyboardEvent) {
 }
 
 async function handleSend() {
+  if (
+    isReportSchedule(inputText.value.trim()) &&
+    !inputText.value.trimStart().startsWith('/agent')
+  ) {
+    openTaskCenter(inputText.value.trim())
+    return
+  }
   // 生成中：支持 steering 的引擎把输入作为插话注入，而不是开新一轮
   if (store.isLoading) {
     const steerText = inputText.value.trim()
@@ -866,28 +918,32 @@ async function handleSend() {
     const desc = content.slice(6).trim() || 'Worker task'
     inputText.value = ''
     autoResize()
-    try {
-      await agentStore.runWithPool(content, desc)
-      scrollToBottom()
-    } catch (e) {
-      console.error('Failed to run with pool:', e)
-    }
+    // 提交即预检：引擎消失、登录失效、安装无效等在这里大声报告（见
+    // submitPoolTask），不静默丢任务，也绝不改用其他安装或内置 Key。
+    submitPoolTask(content, desc)
+    scrollToBottom()
   } else {
     inputText.value = ''
     autoResize()
-    // Create session with selected provider/model if needed
-    if (!store.currentSession) {
-      await store.createSession(
-        '新对话',
-        modelsDevStore.selectedProviderId || 'openai',
-        modelsDevStore.selectedModelId || 'gpt-4o-mini'
-      )
-    }
+    // 会话创建收敛到 store.sendMessage 内部：发送期间改选或重复回车不会
+    // 开出第二个会话，引擎冻结发生在任何 await 之前。
     try {
       await store.sendMessage(content)
       scrollToBottom()
     } catch (e) {
       console.error('Failed to send message:', e)
+      // 发送前的失败（引擎已失效/未适配/会话创建失败）还没有 assistant 气泡
+      // 承载错误，用系统消息大声报告，不静默丢消息；运行中的失败已有失败
+      // 气泡，不重复报告。
+      const sessionMessages = store.currentSession?.messages
+      const last = sessionMessages?.length ? sessionMessages[sessionMessages.length - 1] : undefined
+      const bubbleReported = last?.role === 'assistant' && !!last.error
+      if (!bubbleReported) {
+        store.addMessage({
+          role: 'system',
+          content: e instanceof Error ? e.message : String(e),
+        })
+      }
       // Give the prompt back so the user can retry without retyping.
       if (!inputText.value.trim()) {
         inputText.value = content
@@ -901,6 +957,96 @@ function handleCopyMessage(content: string) {
   navigator.clipboard.writeText(content)
 }
 
+// ---------- /agent external-engine cwd prompt ----------
+//
+// The restricted discussion path requires an explicit absolute working
+// directory supplied by the user (PA-07 / groupPolicy: 不默认读取系统工作
+// 目录). The prompt opens only when the frozen engine is external; builtin
+// background tasks never need it. The engine descriptor is frozen when the
+// dialog opens and is what gets scheduled on confirm — a detector refresh
+// that swaps the installation under the same "<agentId>@<host>" id while the
+// dialog is up must not re-resolve the run onto another installation (A2
+// 冻结执行者), and nothing here ever falls back to the builtin key.
+
+const agentCwdInputRef = ref<HTMLInputElement | null>(null)
+const agentCwdPrompt = reactive({
+  show: false,
+  engineId: '',
+  engineName: '',
+  /** Engine descriptor frozen at dialog open; the run target on confirm. */
+  engine: null as EngineDescriptor | null,
+  prompt: '',
+  description: '',
+  value: '',
+  error: '',
+})
+
+function beginAgentCwdPrompt(prompt: string, description: string) {
+  const engine = agentHubStore.selectedEngine
+  if (engine.tier === 'builtin') return
+  agentCwdPrompt.show = true
+  agentCwdPrompt.engineId = engine.id
+  agentCwdPrompt.engineName = engine.name
+  agentCwdPrompt.engine = engine
+  agentCwdPrompt.prompt = prompt
+  agentCwdPrompt.description = description
+  agentCwdPrompt.value = ''
+  agentCwdPrompt.error = ''
+  nextTick(() => agentCwdInputRef.value?.focus())
+}
+
+function cancelAgentCwdPrompt() {
+  agentCwdPrompt.show = false
+}
+
+function confirmAgentCwdPrompt() {
+  const cwd = agentCwdPrompt.value.trim()
+  if (!isAbsoluteTaskCwd(cwd)) {
+    agentCwdPrompt.error = t('agentPool.cwdInvalid')
+    return
+  }
+  const engine = agentCwdPrompt.engine
+  agentCwdPrompt.show = false
+  agentCwdPrompt.error = ''
+  if (!engine) return
+  // Schedule the descriptor the dialog displayed — no re-resolution of the
+  // live selection, so an install swap during the dialog cannot rewire the
+  // run and the cwd stays bound to the engine it was confirmed for.
+  submitPoolTask(agentCwdPrompt.prompt, agentCwdPrompt.description, cwd, engine)
+}
+
+/**
+ * Freeze a background task through the agent store and surface the outcome.
+ * Submit-time preflight failures (vanished engine, needs_auth, invalid
+ * installation…) become a localized system message via the existing
+ * agentPool.errors keys — loud, with no engine substitution and no doomed
+ * queue entry.
+ */
+function submitPoolTask(
+  prompt: string,
+  description: string,
+  cwd?: string,
+  engine?: EngineDescriptor
+) {
+  try {
+    const workerId = agentStore.runWithPool(prompt, description, cwd, engine)
+    if (workerId === null) {
+      // External engine: collect the absolute working directory before the
+      // restricted discussion run may start — no silent fallback, no run.
+      beginAgentCwdPrompt(prompt, description)
+      return
+    }
+    // Surface the queued task and its executor immediately; the pool keeps
+    // running when the user switches to another page.
+    showWorkersPanel.value = true
+    scrollToBottom()
+  } catch (e) {
+    console.error('Failed to run with pool:', e)
+    const code = e instanceof StartTaskError ? e.code : 'run-failed'
+    store.addMessage({ role: 'system', content: t(`agentPool.errors.${code}`) })
+  }
+}
+
 function handleRegenerate() {
   if (!store.currentSession || store.currentSession.messages.length < 2) return
 
@@ -908,7 +1054,10 @@ function handleRegenerate() {
 
   if (lastUserMessage) {
     store.currentSession.messages.pop()
-    store.sendMessage(lastUserMessage.content)
+    // 冻结预检失败（引擎失效等）会让重发被拒绝：兜底记录，避免未处理的 rejection。
+    store.sendMessage(lastUserMessage.content).catch((e: unknown) => {
+      console.error('Failed to resend message:', e)
+    })
   }
 }
 
@@ -983,22 +1132,141 @@ onMounted(async () => {
     modelsDevStore.fetchProviders(),
     providerConfigStore.loadConfiguredProviders(),
     store.loadSessions(),
+    // Reload recovery: persisted task history merges back and previously
+    // active tasks are marked interrupted (P1-03 恢复语义).
+    poolStore.loadPersisted(),
   ])
   scrollToBottom()
 
   // Set up worker completion callback
   setOnWorkerCompleteCallback(worker => {
-    const status = worker.status === 'completed' ? 'completed' : 'failed'
-    const result = worker.result || worker.error || 'Finished'
+    const stateKey =
+      worker.status === 'completed'
+        ? 'agentPool.doneCompleted'
+        : worker.status === 'stopped'
+          ? 'agentPool.doneStopped'
+          : 'agentPool.doneFailed'
+    const reason =
+      worker.errorCode && worker.errorCode !== 'run-failed' && worker.errorCode !== 'aborted'
+        ? t(`agentPool.errors.${worker.errorCode}`)
+        : worker.error || ''
+    // A stopped run keeps whatever usable text it already produced (A06 部分
+    // 结果); surface it with the stop notice so it is not lost in the panel.
+    const partialText =
+      worker.status === 'stopped' && worker.result?.trim() ? `\n\n${worker.result}` : ''
     store.addMessage({
       role: 'system',
-      content: `Worker "${worker.description}" ${status}: ${result}`,
+      content:
+        t('agentPool.doneMessage', {
+          description: worker.description,
+          state: t(stateKey),
+          reason,
+        }) + partialText,
     })
   })
 })
 </script>
 
 <style src="./chat.css" scoped></style>
+
+<!-- /agent working-directory prompt (scoped): overlay card matching the
+     existing dialog language (dark scrim, elevated card, accent primary). -->
+<style scoped>
+.cwd-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(2px);
+}
+
+.cwd-dialog {
+  width: min(440px, calc(100vw - 48px));
+  padding: 20px;
+  background: var(--bg-elevated, var(--bg-terminal));
+  border: 1px solid rgb(var(--accent-rgb) / 0.18);
+  border-radius: 14px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45);
+}
+
+.cwd-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.cwd-engine {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.cwd-hint {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.cwd-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 12px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 13px;
+  color: var(--text);
+  background: rgb(var(--ink-rgb) / 0.05);
+  border: 1px solid rgb(var(--text-rgb) / 0.14);
+  border-radius: 8px;
+  outline: none;
+}
+
+.cwd-input:focus {
+  border-color: rgb(var(--accent-rgb) / 0.55);
+}
+
+.cwd-error {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--danger);
+}
+
+.cwd-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.cwd-btn {
+  padding: 7px 14px;
+  font-size: 13px;
+  color: var(--text);
+  background: rgb(var(--ink-rgb) / 0.05);
+  border: 1px solid rgb(var(--text-rgb) / 0.14);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.cwd-btn:hover {
+  border-color: rgb(var(--text-rgb) / 0.3);
+}
+
+.cwd-btn.primary {
+  color: #fff;
+  background: rgb(var(--accent-rgb) / 0.9);
+  border-color: transparent;
+}
+
+.cwd-btn.primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+</style>
 
 <!--
   Non-scoped: assistant answers are rendered via v-html, so their DOM does NOT

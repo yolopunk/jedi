@@ -22,6 +22,11 @@
         <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.5"/>
         <path d="M15 9l-6 6M9 9l6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
       </svg>
+      <!-- interrupted (app restart while active) -->
+      <svg v-else-if="worker.status === 'interrupted'" width="18" height="18" viewBox="0 0 24 24" fill="none">
+        <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.5"/>
+        <path d="M12 8v4M12 16h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      </svg>
       <!-- stopped -->
       <svg v-else-if="worker.status === 'stopped'" width="18" height="18" viewBox="0 0 24 24" fill="none">
         <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.5"/>
@@ -35,7 +40,12 @@
       <div class="worker-meta">
         <span v-if="worker.progress" class="worker-progress">{{ worker.progress }}</span>
         <span v-else class="worker-status-text">{{ statusText }}</span>
+        <span v-if="executorLabel" class="worker-executor" :title="executorTitle">{{ executorLabel }}</span>
         <span v-if="elapsedTime" class="worker-elapsed">{{ elapsedTime }}</span>
+      </div>
+      <div v-if="worker.cwd" class="worker-cwd" :title="worker.cwd">{{ worker.cwd }}</div>
+      <div v-if="errorText && worker.status !== 'completed'" class="worker-error" :title="worker.error">
+        {{ errorText }}
       </div>
     </div>
 
@@ -69,9 +79,33 @@ const { t } = useI18n()
 
 const statusText = computed(() => t(`agentTrace.status.${props.worker.status}`))
 
+// Show who actually runs this task (P1-04 展示实际执行者): the engine name
+// frozen at schedule time; the title explains the execution mode.
+const executorLabel = computed(() => props.worker.executorName || props.worker.engineId || '')
+
+const executorTitle = computed(() => {
+  if (!props.worker.engineId) return undefined
+  if (props.worker.mode === 'discussion') {
+    return t('agentPool.executorDiscussion', {
+      engine: props.worker.executorName || props.worker.engineId,
+    })
+  }
+  return t('agentPool.executorBuiltin')
+})
+
+// Preflight/timeout/abort failures carry a stable code; prefer its localized
+// text over the raw technical message.
+const errorText = computed(() => {
+  if (props.worker.errorCode && props.worker.errorCode !== 'run-failed') {
+    return t(`agentPool.errors.${props.worker.errorCode}`)
+  }
+  return props.worker.error || ''
+})
+
 const elapsedTime = computed(() => {
   if (!props.worker.started_at || props.worker.status === 'idle') return null
-  const elapsed = Date.now() - props.worker.started_at
+  const end = props.worker.completed_at ?? Date.now()
+  const elapsed = end - props.worker.started_at
   const seconds = Math.floor(elapsed / 1000)
   if (seconds < 60) return `${seconds}s`
   const minutes = Math.floor(seconds / 60)
@@ -157,6 +191,20 @@ const elapsedTime = computed(() => {
   color: rgb(var(--text-rgb) / 0.3);
 }
 
+.worker-card.status-interrupted {
+  border-color: rgb(var(--warning-rgb) / 0.3);
+  background: rgb(var(--warning-rgb) / 0.05);
+}
+
+.status-interrupted .status-icon {
+  background: rgb(var(--warning-rgb) / 0.12);
+  color: var(--warning);
+}
+
+.status-interrupted .worker-status-text {
+  color: var(--warning);
+}
+
 .worker-info {
   flex: 1;
   min-width: 0;
@@ -203,6 +251,42 @@ const elapsedTime = computed(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.worker-executor {
+  font-size: 11px;
+  color: rgb(var(--text-rgb) / 0.5);
+  flex-shrink: 0;
+  padding: 1px 6px;
+  background: rgb(var(--ink-rgb) / 0.05);
+  border: 1px solid rgb(var(--text-rgb) / 0.1);
+  border-radius: 6px;
+}
+
+.worker-cwd {
+  margin-top: 3px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11px;
+  color: rgb(var(--text-rgb) / 0.35);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.worker-error {
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--danger);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.status-stopped .worker-error,
+.status-interrupted .worker-error {
+  color: rgb(var(--text-rgb) / 0.45);
 }
 
 .worker-elapsed {

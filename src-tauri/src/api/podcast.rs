@@ -4,14 +4,29 @@ use reqwest::Client;
 use rss::Channel;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::fs;
-use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::Duration;
-use tauri::AppHandle;
-use tauri::Manager;
+use tauri::{AppHandle, Emitter, Manager};
+
+mod library;
+#[cfg(test)]
+mod library_tests;
+mod playback;
+#[cfg(test)]
+mod playback_tests;
+mod refresh;
+#[cfg(test)]
+mod refresh_tests;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PodcastEpisode {
+  /// 资料库稳定单集 ID；仅未入库的预览解析为空
+  #[serde(default)]
+  pub id: String,
+  /// 所属订阅的稳定 ID（§4.1 单集身份贯穿全链路）：前端播放指示灯归属、
+  /// 详情/最近更新/继续收听/退订历史共用，不凭节目标题改投；预览解析为空
+  #[serde(default)]
+  pub subscription_id: String,
   pub title: String,
   pub audio_url: String,
   pub guid: String,
@@ -38,12 +53,44 @@ struct PayInfo {
   paid_eids: HashSet<String>,
 }
 
-/// fetch_episodes 的返回体：剧集 + 播客级付费信息
+/// 单集库内进度快照：随 local_episodes / fetch_episodes 按订阅批量同查（无逐集 IPC），
+/// 是详情页筛选与状态展示的权威来源；按稳定 ID 索引，无历史、删历史、>200 集与
+/// 同名节目都精确归属（§3.2，修复按节目标题查历史的 200 上限与删史后状态丢失）。
+#[derive(Debug, Clone, Serialize)]
+pub struct EpisodeProgress {
+  pub episode_id: String,
+  pub position_ms: i64,
+  pub status: String,
+  /// 最近实际收听时间（UTC 毫秒）；手动标记不是收听，可能为 NULL
+  pub last_played_at: Option<i64>,
+  /// 该集全部会话的实际播放快照之和（每段会话从 0 起算）
+  pub listened_ms: i64,
+}
+
+/// fetch_episodes / podcast_local_episodes 的返回体：剧集 + 播客级付费信息 + 批量进度
 #[derive(Debug, Serialize)]
 pub struct EpisodesPayload {
   pub episodes: Vec<PodcastEpisode>,
   pub pay_type: String,
   pub paid_episode_count: u32,
+  /// 库内已知的单集进度/状态（未入库预览为空）
+  pub progress: Vec<EpisodeProgress>,
+}
+
+/// 订阅刷新状态（查询与全库刷新共用）：时间统一 UTC 毫秒；错误已脱敏。
+#[derive(Debug, Serialize)]
+pub struct PodcastRefreshState {
+  pub subscription_id: String,
+  pub rss_url: String,
+  pub title: String,
+  /// 最近一次检查（含 304 与失败）；NULL = 从未检查
+  pub last_checked_at: Option<i64>,
+  /// 最近一次成功同步内容；NULL = 从未成功
+  pub last_refresh_at: Option<i64>,
+  /// 最近一次失败的脱敏错误；成功后清空
+  pub refresh_error: Option<String>,
+  /// 距最近检查是否超过调用方阈值（过期订阅，需要刷新）
+  pub stale: bool,
 }
 
 /// 单条导入失败明细：标题 + OPML 里的 xmlUrl + 原因，供前端展示和重试
@@ -63,6 +110,9 @@ pub struct OpmlImportResult {
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct PodcastSubscription {
+  /// 资料库稳定订阅 ID；取消后重订与迁移均保持不变
+  #[serde(default)]
+  pub id: String,
   pub title: String,
   pub rss_url: String,
   pub description: String,
@@ -128,6 +178,7 @@ fn parse_subscription_from_channel(channel: &Channel, rss_url: &str) -> PodcastS
     .unwrap_or_else(|| "episodic".to_string());
 
   PodcastSubscription {
+    id: String::new(),
     title: channel.title.clone(),
     rss_url: rss_url.to_string(),
     description: channel.description.clone(),
@@ -200,6 +251,8 @@ fn parse_episodes_from_channel(channel: &Channel) -> Vec<PodcastEpisode> {
         .unwrap_or_default();
 
       PodcastEpisode {
+        id: String::new(),
+        subscription_id: String::new(),
         title: item.title.clone().unwrap_or_default(),
         audio_url,
         guid,
@@ -326,27 +379,39 @@ pub async fn refresh_subscription(
   app: AppHandle,
   rss_url: String,
 ) -> Result<PodcastSubscription, String> {
-  // 1. Fetch latest info
-  let channel = fetch_rss_content(&rss_url).await?;
-  let mut new_sub = parse_subscription_from_channel(&channel, &rss_url);
-  apply_pay_info(&mut new_sub, &channel.link).await;
-
-  // 2. Update storage
-  save_subscription(app, new_sub.clone()).await?;
-
-  Ok(new_sub)
+  // 收敛到统一条件刷新链（X5）：不再自行抓取 + upsert——旧实现绕过同节目互斥与
+  // ETag 条件请求，一次手动刷新产生第二条 RSS 请求，且网络等待期间的 upsert 会把
+  // 已取消订阅暗中复活（AC-13）。现在频道元数据与单集由 refresh_one 在同一短事务
+  // 同步；已退订节目不发起网络；失败保留缓存并落库脱敏错误（AC-10）。
+  let mut store = library::open_for_app(&app)?;
+  if store.get_subscription(&rss_url)?.is_none() {
+    return Err("订阅不存在，无法刷新".to_string());
+  }
+  let url = rss_url.clone();
+  let fetch = move |etag: Option<String>, last_modified: Option<String>| {
+    refresh::http_conditional_get(url.clone(), etag, last_modified)
+  };
+  refresh::refresh_one(&mut store, &rss_url, library::now_ms(), fetch).await?;
+  store
+    .get_subscription(&rss_url)?
+    .ok_or_else(|| "订阅不存在，无法刷新".to_string())
 }
 
 #[tauri::command]
 pub async fn resolve_xiaoyuzhou_podcast(url: String) -> Result<PodcastSubscription, String> {
   // This function now only acts as a URL resolver, then fetches RSS
+  // （解析/抓取错误先脱敏：原始错误可能内嵌完整地址，§4.2）
   let rss_url = if url.contains("xiaoyuzhoufm.com") {
-    resolve_xiaoyuzhou_rss_url(&url).await?
+    resolve_xiaoyuzhou_rss_url(&url)
+      .await
+      .map_err(|e| refresh::sanitize_network_error(&e))?
   } else {
     url
   };
 
-  let channel = fetch_rss_content(&rss_url).await?;
+  let channel = fetch_rss_content(&rss_url)
+    .await
+    .map_err(|e| refresh::sanitize_network_error(&e))?;
   let mut sub = parse_subscription_from_channel(&channel, &rss_url);
   apply_pay_info(&mut sub, &channel.link).await;
   Ok(sub)
@@ -354,46 +419,99 @@ pub async fn resolve_xiaoyuzhou_podcast(url: String) -> Result<PodcastSubscripti
 
 #[tauri::command]
 pub async fn fetch_rss_channel(rss_url: String) -> Result<PodcastSubscription, String> {
-  let resolved_url = resolve_rss_url(&rss_url).await?;
-  let channel = fetch_rss_content(&resolved_url).await?;
+  let resolved_url = resolve_rss_url(&rss_url)
+    .await
+    .map_err(|e| refresh::sanitize_network_error(&e))?;
+  let channel = fetch_rss_content(&resolved_url)
+    .await
+    .map_err(|e| refresh::sanitize_network_error(&e))?;
   let mut sub = parse_subscription_from_channel(&channel, &resolved_url);
   apply_pay_info(&mut sub, &channel.link).await;
   Ok(sub)
 }
 
+/// 单节目内容刷新（P3 条件链路）：携带库内 ETag/Last-Modified 做条件请求；304 仅更新
+/// 检查时间；200 在短事务内同步；失败保留缓存并记录脱敏错误。同节目并发请求合并为
+/// 一次抓取；未订阅地址维持纯解析预览；已退订节目不发起网络。
 #[tauri::command]
-pub async fn fetch_episodes(rss_url: String) -> Result<EpisodesPayload, String> {
-  let channel = fetch_rss_content(&rss_url).await?;
-  let mut episodes = parse_episodes_from_channel(&channel);
+pub async fn fetch_episodes(app: AppHandle, rss_url: String) -> Result<EpisodesPayload, String> {
+  let mut store = library::open_for_app(&app)?;
+  let url = rss_url.clone();
+  let fetch = move |etag: Option<String>, last_modified: Option<String>| {
+    refresh::http_conditional_get(url.clone(), etag, last_modified)
+  };
+  let outcome = refresh::refresh_one(&mut store, &rss_url, library::now_ms(), fetch).await?;
+  Ok(outcome.into_payload())
+}
 
-  let mut pay_type = "FREE".to_string();
-  let mut paid_episode_count = 0u32;
-  if let Some(info) = fetch_pay_info(&channel.link).await {
-    pay_type = info.pay_type;
-    paid_episode_count = info.paid_episode_count;
-    // RSS 的 guid 与接口的 eid 一致，可直接对齐
-    for ep in &mut episodes {
-      ep.is_paid = info.paid_eids.contains(&ep.guid);
-    }
-  }
+/// 打开节目时的本地缓存读：不经网络（断网仍可浏览，AC-10），按发布时间倒序。
+#[tauri::command]
+pub async fn podcast_local_episodes(
+  app: AppHandle,
+  rss_url: String,
+) -> Result<EpisodesPayload, String> {
+  let store = library::open_for_app(&app)?;
+  store.local_episodes(&rss_url)
+}
 
-  Ok(EpisodesPayload {
-    episodes,
-    pay_type,
-    paid_episode_count,
-  })
+/// 跨节目「最近更新」：活跃订阅内首次入库的单集，按发布时间倒序；
+/// 首次存量导入不冒充更新。
+#[tauri::command]
+pub async fn podcast_recent_updates(
+  app: AppHandle,
+  limit: Option<u32>,
+) -> Result<Vec<PodcastEpisode>, String> {
+  let store = library::open_for_app(&app)?;
+  store.recent_updates(limit.unwrap_or(20).clamp(1, 100) as usize)
+}
+
+/// 刷新状态/过期查询：启动与周期检查据此决定要刷新哪些订阅（不引入后台服务）。
+/// `stale_after_ms` 缺省 60 分钟（§3.4 建议），前端可传自己的检查周期。
+#[tauri::command]
+pub async fn podcast_refresh_states(
+  app: AppHandle,
+  stale_after_ms: Option<i64>,
+) -> Result<Vec<PodcastRefreshState>, String> {
+  let store = library::open_for_app(&app)?;
+  store.refresh_states(
+    stale_after_ms.unwrap_or(refresh::DEFAULT_STALE_AFTER_MS),
+    library::now_ms(),
+  )
+}
+
+/// 全库刷新：活跃订阅共用单节目同一条条件刷新链，限制并发、同节目合并；
+/// 失败按节目记录脱敏错误，返回刷新后的状态列表（含每节目错误与过期标记）。
+#[tauri::command]
+pub async fn refresh_podcast_library(app: AppHandle) -> Result<Vec<PodcastRefreshState>, String> {
+  let requested_at = library::now_ms();
+  let urls = {
+    let store = library::open_for_app(&app)?;
+    store
+      .list_active_subscriptions()?
+      .into_iter()
+      .map(|s| s.rss_url)
+      .collect::<Vec<_>>()
+  };
+  let opener_app = app.clone();
+  refresh::refresh_library_feed(
+    urls,
+    requested_at,
+    move |_| library::open_for_app(&opener_app),
+    move |url: String| {
+      move |etag: Option<String>, last_modified: Option<String>| {
+        refresh::http_conditional_get(url.clone(), etag, last_modified)
+      }
+    },
+  )
+  .await;
+  let store = library::open_for_app(&app)?;
+  store.refresh_states(refresh::DEFAULT_STALE_AFTER_MS, library::now_ms())
 }
 
 #[tauri::command]
 pub async fn get_subscriptions(app: AppHandle) -> Result<Vec<PodcastSubscription>, String> {
-  let path = get_subscriptions_path(&app)?;
-  if !path.exists() {
-    return Ok(Vec::new());
-  }
-
-  let content = fs::read_to_string(path).map_err(|e| e.to_string())?;
-  let subs: Vec<PodcastSubscription> = serde_json::from_str(&content).unwrap_or_default();
-  Ok(subs)
+  let store = library::open_for_app(&app)?;
+  store.list_active_subscriptions()
 }
 
 #[tauri::command]
@@ -401,19 +519,11 @@ pub async fn save_subscription(
   app: AppHandle,
   sub: PodcastSubscription,
 ) -> Result<Vec<PodcastSubscription>, String> {
-  let mut subs = get_subscriptions(app.clone()).await?;
-
-  if let Some(index) = subs.iter().position(|s| s.rss_url == sub.rss_url) {
-    subs[index] = sub;
-  } else {
-    subs.push(sub);
-  }
-
-  let path = get_subscriptions_path(&app)?;
-  let content = serde_json::to_string_pretty(&subs).map_err(|e| e.to_string())?;
-  fs::write(path, content).map_err(|e| e.to_string())?;
-
-  Ok(subs)
+  let store = library::open_for_app(&app)?;
+  // 回传的付费字段可能来自一次失败的抓取（默认 FREE/0），已有付费状态不因此被抹去
+  let confirmed_pay = sub.pay_type != "FREE" || sub.paid_episode_count > 0;
+  store.upsert_subscription(&sub, confirmed_pay)?;
+  store.list_active_subscriptions()
 }
 
 #[tauri::command]
@@ -421,14 +531,10 @@ pub async fn remove_subscription(
   app: AppHandle,
   rss_url: String,
 ) -> Result<Vec<PodcastSubscription>, String> {
-  let mut subs = get_subscriptions(app.clone()).await?;
-  subs.retain(|s| s.rss_url != rss_url);
-
-  let path = get_subscriptions_path(&app)?;
-  let content = serde_json::to_string_pretty(&subs).map_err(|e| e.to_string())?;
-  fs::write(path, content).map_err(|e| e.to_string())?;
-
-  Ok(subs)
+  let store = library::open_for_app(&app)?;
+  // 取消订阅只改状态：单集保留，重新订阅复用同一订阅与单集 ID（AC-13）
+  store.cancel_subscription(&rss_url)?;
+  store.list_active_subscriptions()
 }
 
 #[tauri::command]
@@ -439,8 +545,12 @@ pub async fn import_opml(app: AppHandle, opml_content: String) -> Result<OpmlImp
   let xml_url_re = Regex::new(r#"xmlUrl=(?:"([^"]*)"|'([^']*)')"#).unwrap();
   let title_re = Regex::new(r#"(?:text|title)=(?:"([^"]*)"|'([^']*)')"#).unwrap();
 
-  let mut current_subs = get_subscriptions(app.clone()).await?;
-  let existing: HashSet<String> = current_subs.iter().map(|s| s.rss_url.clone()).collect();
+  let store = library::open_for_app(&app)?;
+  let existing: HashSet<String> = store
+    .list_active_subscriptions()?
+    .iter()
+    .map(|s| s.rss_url.clone())
+    .collect();
 
   // 先收集去重后的 (title, url)，避免并发闭包借用冲突
   let mut pending: Vec<(String, String)> = Vec::new();
@@ -493,21 +603,26 @@ pub async fn import_opml(app: AppHandle, opml_content: String) -> Result<OpmlImp
   });
 
   let mut failures = Vec::new();
-  let mut new_subs = Vec::new();
+  let mut added = 0usize;
   for (sub, failure) in join_all(fetches).await {
     if let Some(s) = sub {
-      new_subs.push(s);
+      // 回传的付费字段可能来自一次失败的抓取（默认 FREE/0），已有付费状态不因此被抹去
+      let confirmed_pay = s.pay_type != "FREE" || s.paid_episode_count > 0;
+      match store.upsert_subscription(&s, confirmed_pay) {
+        Ok(_) => added += 1,
+        Err(e) => failures.push(OpmlImportFailure {
+          title: s.title,
+          xml_url: s.rss_url,
+          error: e,
+        }),
+      }
     }
     if let Some(f) = failure {
       failures.push(f);
     }
   }
-  let added = new_subs.len();
-  current_subs.extend(new_subs);
 
-  let path = get_subscriptions_path(&app)?;
-  let content = serde_json::to_string_pretty(&current_subs).map_err(|e| e.to_string())?;
-  fs::write(path, content).map_err(|e| e.to_string())?;
+  let subscriptions = store.list_active_subscriptions()?;
 
   println!(
     "OPML import done: {} added, {} failed",
@@ -516,20 +631,76 @@ pub async fn import_opml(app: AppHandle, opml_content: String) -> Result<OpmlImp
   );
 
   Ok(OpmlImportResult {
-    subscriptions: current_subs,
+    subscriptions,
     failures,
   })
 }
 
-// ==================== Internal Utils ====================
-
-fn get_subscriptions_path(app: &AppHandle) -> Result<PathBuf, String> {
-  let app_data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-  if !app_data_dir.exists() {
-    fs::create_dir_all(&app_data_dir).map_err(|e| e.to_string())?;
+/// Podcast 播放状态/会话/历史的唯一 IPC 入口（P2）：
+/// 分配代次与读取不算收听，只有真实播放才开会话；请求与响应均为类型约束的枚举。
+#[tauri::command]
+pub async fn podcast_playback(
+  app: AppHandle,
+  req: playback::PlaybackRequest,
+) -> Result<playback::PlaybackReply, String> {
+  if matches!(req, playback::PlaybackRequest::Start { .. }) {
+    let mut state = EXIT_FLUSH.lock().map_err(|_| "无法初始化播放退出状态")?;
+    if matches!(*state, ExitFlush::Idle) {
+      *state = ExitFlush::Ready;
+    }
   }
-  Ok(app_data_dir.join("subscriptions.json"))
+  let store = library::open_for_app(&app)?;
+  playback::handle(&store, req)
 }
+
+// 未播放时退出不打开或迁移资料库。超时后由下次访问按最后成功检查点恢复。
+enum ExitFlush {
+  Idle,
+  Ready,
+  Waiting(Option<tokio::sync::oneshot::Sender<()>>),
+  Done,
+}
+static EXIT_FLUSH: Mutex<ExitFlush> = Mutex::new(ExitFlush::Idle);
+
+#[tauri::command]
+pub fn podcast_exit_flush_done(window: tauri::WebviewWindow) {
+  if window.label() != "main" {
+    return;
+  }
+  let mut state = EXIT_FLUSH.lock().unwrap_or_else(|e| e.into_inner());
+  if let ExitFlush::Waiting(ack) = &mut *state {
+    if let Some(tx) = ack.take() {
+      let _ = tx.send(());
+    }
+  }
+}
+
+/// 合并等待期间的重复退出请求。回执或三秒超时后仅重发一次原退出码。
+pub fn defer_playback_exit(app: &AppHandle, code: i32) -> bool {
+  let Some(window) = app.get_webview_window("main") else {
+    return false;
+  };
+  let (tx, rx) = tokio::sync::oneshot::channel();
+  {
+    let mut state = EXIT_FLUSH.lock().unwrap_or_else(|e| e.into_inner());
+    match *state {
+      ExitFlush::Idle | ExitFlush::Done => return false,
+      ExitFlush::Waiting(_) => return true,
+      ExitFlush::Ready => *state = ExitFlush::Waiting(Some(tx)),
+    }
+  }
+  let app = app.clone();
+  tauri::async_runtime::spawn(async move {
+    if window.emit("podcast-exit-flush", ()).is_ok() {
+      let _ = tokio::time::timeout(Duration::from_secs(3), rx).await;
+    }
+    *EXIT_FLUSH.lock().unwrap_or_else(|e| e.into_inner()) = ExitFlush::Done;
+    app.exit(code);
+  });
+  true
+}
+
+// ==================== Internal Utils ====================
 
 async fn resolve_rss_url(url: &str) -> Result<String, String> {
   // If it's a Xiaoyuzhou URL, try to extract RSS from it

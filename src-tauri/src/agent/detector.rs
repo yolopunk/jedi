@@ -982,6 +982,7 @@ fn windows_candidate_dirs() -> Vec<std::path::PathBuf> {
     ".local\\bin",
     "AppData\\Local\\pnpm",
     "scoop\\apps\\fnm\\current\\aliases\\default",
+    "AppData\\Local\\Programs\\OpenAI\\Codex\\bin",
   ]
   .iter()
   .map(|rel| home.join(rel))
@@ -1025,11 +1026,14 @@ async fn probe_windows_zcode_desktop() -> Option<(String, String, SpawnSpec)> {
 }
 
 #[cfg(target_os = "windows")]
-async fn probe_windows_host() -> Vec<(String, String, SpawnSpec)> {
+async fn probe_windows_bins(only: Option<&str>) -> Vec<(String, String, SpawnSpec)> {
   let dirs = windows_candidate_dirs();
   let exts = [".exe", ".cmd", ".bat"];
   let mut found: Vec<(String, String, SpawnSpec)> = Vec::new();
   for agent in AGENTS {
+    if only.is_some_and(|requested| requested != agent.id) {
+      continue;
+    }
     let mut hit: Option<String> = None;
     'outer: for bin in agent.binaries {
       // Known install dirs first: cheap, no process spawn, immune to the
@@ -1061,6 +1065,12 @@ async fn probe_windows_host() -> Vec<(String, String, SpawnSpec)> {
       found.push((agent.id.to_string(), "windows".to_string(), spec));
     }
   }
+  found
+}
+
+#[cfg(target_os = "windows")]
+async fn probe_windows_host() -> Vec<(String, String, SpawnSpec)> {
+  let mut found = probe_windows_bins(None).await;
   if !found.iter().any(|(agent_id, _, _)| agent_id == "zcode") {
     if let Some(zcode) = probe_windows_zcode_desktop().await {
       found.push(zcode);
@@ -1081,6 +1091,150 @@ fn current_host() -> &'static str {
     "macos"
   } else {
     "linux"
+  }
+}
+
+/// Recheck the same native installation used by interactive chat. Do not start
+/// unrelated agents, WSL distributions or shell wrappers on an unattended tick.
+/// 执行者复用与 hub 完全相同的探测选择（首个命中，不重排）；它必须恰为已
+/// 验证的桌面安装，其余命中按多安装冲突拒绝，绝不隐式切换。
+pub(crate) struct DailyCodex {
+  engine_id: String,
+  host: String,
+  exe: String,
+  version: String,
+}
+
+impl DailyCodex {
+  /// The hub engine id this installation binds to ("<agentId>@<host>").
+  pub(crate) fn engine_id(&self) -> &str {
+    &self.engine_id
+  }
+
+  pub(crate) fn host(&self) -> &str {
+    &self.host
+  }
+
+  pub(crate) fn path(&self) -> &str {
+    &self.exe
+  }
+
+  /// The CLI version this exact installation reported when it was verified.
+  pub(crate) fn version(&self) -> &str {
+    &self.version
+  }
+
+  pub(super) fn command(&self) -> Command {
+    let mut cmd = Command::new(&self.exe);
+    cmd.args([
+      "exec",
+      "--json",
+      "--ignore-user-config",
+      "--skip-git-repo-check",
+      "--ephemeral",
+      "--sandbox",
+      "read-only",
+      "-c",
+      "approval_policy=\"never\"",
+      "-c",
+      "web_search=\"disabled\"",
+      "-c",
+      "project_doc_max_bytes=0",
+      "-c",
+      "mcp_servers={}",
+      "--disable",
+      "shell_tool",
+      "--disable",
+      "unified_exec",
+      "--disable",
+      "apps",
+      "--disable",
+      "plugins",
+      "--disable",
+      "hooks",
+      "--disable",
+      "multi_agent",
+      "--disable",
+      "multi_agent_v2",
+      "--disable",
+      "shell_snapshot",
+    ]);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    cmd.kill_on_drop(true);
+    cmd
+  }
+}
+
+/// 无人值守执行者绑定决定（纯函数，离线可测）：探测命中的安装必须与已验证
+/// 桌面安装同类型且路径完全一致（A01/A14 命中指定宿主、不隐式切换）。
+/// npm/scoop 等其他安装共享同一 "codex@windows" 引擎 id 且候选目录更靠前，
+/// 首个探测结果不是桌面安装时即为多安装冲突——在任何版本或登录探测之前
+/// 拒绝并指明两侧路径，未验证安装绝不启动。
+#[cfg(target_os = "windows")]
+fn daily_binding_verdict(probed: &SpawnSpec, verified: Option<&SpawnSpec>) -> Result<(), String> {
+  let Some(verified) = verified else {
+    return Err("未找到已验证的 Codex 桌面安装".into());
+  };
+  if probed.kind == verified.kind && probed.exe == verified.exe {
+    return Ok(());
+  }
+  Err(format!(
+    "检测到多个 Codex 安装：当前探测命中 {}（{}），与已验证的桌面安装 {} 不一致；\
+     为避免无人值守隐式切换执行者，请核对本机 Codex 安装后重新检测",
+    probed.exe, probed.kind, verified.exe
+  ))
+}
+
+pub(crate) async fn daily_codex_installation() -> Result<DailyCodex, String> {
+  #[cfg(not(target_os = "windows"))]
+  return Err("此平台尚未通过无人值守只读验证".into());
+  #[cfg(target_os = "windows")]
+  {
+    // The only CLI version whose unattended read-only run was validated.
+    const VERIFIED_CODEX_VERSION: &str = "codex-cli 0.177.4";
+    let (_, host, spec) = probe_windows_bins(Some("codex"))
+      .await
+      .into_iter()
+      .next()
+      .ok_or("未找到本机 Codex，请检查安装后重新扫描")?;
+    // Same probe selection as the hub's full scan: the first hit wins and
+    // nothing reorders it. It must be exactly the verified desktop
+    // installation; the binding verdict runs before any version or login
+    // probe, so a shadowing installation is never spawned (A01/A14).
+    let dir = dirs::data_local_dir().ok_or("无法确定 Codex 安装位置")?;
+    // The desktop installer uses a directory junction to a versioned package.
+    // Compare both sides after the exact same native path resolution.
+    let expected = dir
+      .join(r"Programs\OpenAI\Codex\bin\codex.exe")
+      .to_str()
+      .and_then(windows_launcher);
+    // 冲突在此处以多安装冲突消息提前退出（?）；到达下方门禁时只剩对同一
+    // 已验证安装的版本校验。
+    daily_binding_verdict(&spec, expected.as_ref())?;
+    // Capture once; both the version gate and the returned binding report
+    // exactly what this installation printed.
+    let version = probe_version(spec.clone()).await.unwrap_or_default();
+    if version != VERIFIED_CODEX_VERSION {
+      return Err("当前 Codex 安装或版本尚未通过无人值守只读验证".into());
+    }
+    let mut login = Command::new(&spec.exe);
+    login
+      .args(["login", "status"])
+      .kill_on_drop(true)
+      .creation_flags(0x0800_0000);
+    let authenticated = timeout(VERSION_TIMEOUT, login.output())
+      .await
+      .is_ok_and(|v| v.is_ok_and(|o| o.status.success()));
+    if !authenticated {
+      return Err("无法确认 Codex 已登录，请运行 codex login 后再试".into());
+    }
+    Ok(DailyCodex {
+      engine_id: format!("codex@{host}"),
+      host,
+      exe: spec.exe,
+      version,
+    })
   }
 }
 
@@ -1357,6 +1511,65 @@ R|settings|e30=
     );
     assert!(f.exe_exists);
     assert_eq!(f.files.get("settings").map(String::as_str), Some("{}"));
+  }
+}
+
+/// A02/PA-01：无人值守日报的执行者绑定决定。探测复用与 hub 相同的首个命中
+/// 选择；命中与已验证桌面安装的类型或路径不一致即为多安装冲突，必须在任何
+/// 版本或登录探测之前拒绝（纯函数，离线可测，无任何旁路输入）。
+#[cfg(all(test, target_os = "windows"))]
+mod daily_binding_tests {
+  use super::*;
+
+  fn desktop() -> SpawnSpec {
+    SpawnSpec {
+      kind: "windows-exe".into(),
+      distro: None,
+      exe: r"C:\u\AppData\Local\Programs\OpenAI\Codex\bin\codex.exe".into(),
+    }
+  }
+
+  fn npm_shim() -> SpawnSpec {
+    SpawnSpec {
+      kind: "windows-cmd".into(),
+      distro: None,
+      exe: r"C:\u\AppData\Roaming\npm\codex.cmd".into(),
+    }
+  }
+
+  #[test]
+  fn desktop_hit_passes_binding_verdict() {
+    assert!(daily_binding_verdict(&desktop(), Some(&desktop())).is_ok());
+  }
+
+  #[test]
+  fn shadowing_installs_are_conflicts_before_any_probe() {
+    // npm shim（候选目录更靠前）遮蔽桌面安装：多安装冲突，消息须指明两侧
+    // 路径，执行者不得隐式切换到桌面安装。
+    let err = daily_binding_verdict(&npm_shim(), Some(&desktop())).unwrap_err();
+    assert!(err.contains("多个 Codex 安装"), "须点名多安装冲突: {err}");
+    assert!(
+      err.contains(npm_shim().exe.as_str()) && err.contains(desktop().exe.as_str()),
+      "须指明两侧路径: {err}"
+    );
+    // 同 host 另一 exe（如 scoop shim）：类型一致但路径不同，同样拒绝。
+    let mut scoop = desktop();
+    scoop.exe = r"C:\u\scoop\shims\codex.exe".into();
+    assert!(daily_binding_verdict(&scoop, Some(&desktop())).is_err());
+    // WSL 安装不得冒充执行者。
+    let wsl = SpawnSpec {
+      kind: "wsl".into(),
+      distro: Some("Ubuntu".into()),
+      exe: "/usr/bin/codex".into(),
+    };
+    assert!(daily_binding_verdict(&wsl, Some(&desktop())).is_err());
+    // 同路径换壳（cmd 包装指向同一 exe）也无旁路：类型不一致即拒绝。
+    let mut disguised = desktop();
+    disguised.kind = "windows-cmd".into();
+    assert!(daily_binding_verdict(&disguised, Some(&desktop())).is_err());
+    // 已验证桌面安装缺失：显式报缺，不退回探测命中的安装。
+    let err = daily_binding_verdict(&npm_shim(), None).unwrap_err();
+    assert_eq!(err, "未找到已验证的 Codex 桌面安装");
   }
 }
 

@@ -119,7 +119,7 @@ pub(super) async fn http_conditional_get(
     .and_then(|v| v.to_str().ok())
     .map(str::to_string);
   let content = res.bytes().await.map_err(|e| e.to_string())?;
-  let channel = Channel::read_from(&content[..]).map_err(|e| e.to_string())?;
+  let channel = super::parse_rss_response(&content)?;
   Ok(Fetched::Content {
     channel,
     etag,

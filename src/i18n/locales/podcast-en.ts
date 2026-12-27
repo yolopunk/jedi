@@ -138,5 +138,10 @@ export default {
   markUnplayed: 'Mark as unplayed (resets resume position, keeps history)',
   resetProgress: 'Reset playback progress (keeps history)',
   refreshFailedBanner: 'Refresh failed: {message}; showing cached episodes',
+  refreshFailedNoCache: 'Refresh failed: {message}. No episodes are cached.',
+  rssAccessDenied:
+    'Feed access denied (403). Check your network or try another RSS URL from the show',
+  rssWebPage: 'The feed returned a web page. Check the RSS URL',
+  rssInvalid: 'The feed returned invalid RSS',
   lastRefreshedAt: 'Last successful refresh: {time}',
 }

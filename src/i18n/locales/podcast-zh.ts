@@ -137,5 +137,9 @@ export default {
   markUnplayed: '标记为未听（重置续播位置，保留历史）',
   resetProgress: '重置播放进度（保留历史）',
   refreshFailedBanner: '刷新失败：{message}；正在显示缓存的节目内容',
+  refreshFailedNoCache: '刷新失败：{message}。本地暂无缓存单集。',
+  rssAccessDenied: '订阅源拒绝访问（403），请检查网络或使用节目提供的其他 RSS 地址',
+  rssWebPage: '订阅源返回了网页，请检查 RSS 地址',
+  rssInvalid: '订阅源返回的内容不是有效的 RSS',
   lastRefreshedAt: '最近成功刷新：{time}',
 }

@@ -293,7 +293,28 @@ async fn fetch_rss_content(url: &str) -> Result<Channel, String> {
   }
 
   let content = res.bytes().await.map_err(|e| e.to_string())?;
-  Channel::read_from(&content[..]).map_err(|e| e.to_string())
+  parse_rss_response(&content)
+}
+
+// 有些 CDN 将拒绝访问重定向到状态为 200 的 HTML 错误页。
+// 先解析正文，兼容 Content-Type 标错的有效 RSS，错误中不包含页面或订阅凭据。
+fn parse_rss_response(content: &[u8]) -> Result<Channel, String> {
+  Channel::read_from(content).map_err(|error| {
+    if !matches!(error, rss::Error::InvalidStartTag) {
+      return error.to_string();
+    }
+    let prefix = String::from_utf8_lossy(&content[..content.len().min(8192)]);
+    if Regex::new(r"(?i)<title\b[^>]*>\s*403\b")
+      .unwrap()
+      .is_match(&prefix)
+    {
+      "RSS access denied (403)".to_string()
+    } else if Regex::new(r"(?i)<html\b").unwrap().is_match(&prefix) {
+      "Received a web page instead of RSS".to_string()
+    } else {
+      "Invalid RSS document".to_string()
+    }
+  })
 }
 
 // ==================== Paid Episode Support ====================
@@ -777,6 +798,26 @@ async fn resolve_xiaoyuzhou_rss_url(url: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn rss_response_distinguishes_denied_pages_without_exposing_the_body() {
+    let denied =
+      b"<!doctype html><html><head><title>403 - Forbidden</title></head><body>secret</body></html>";
+    assert_eq!(
+      parse_rss_response(denied).unwrap_err(),
+      "RSS access denied (403)"
+    );
+    assert_eq!(
+      parse_rss_response(b"<HTML><body>secret</body></HTML>").unwrap_err(),
+      "Received a web page instead of RSS"
+    );
+    assert_eq!(
+      parse_rss_response(b"<error>secret</error>").unwrap_err(),
+      "Invalid RSS document"
+    );
+    let rss = b"<rss><channel><title>403 episodes</title><description><![CDATA[<html>]]></description></channel></rss>";
+    assert_eq!(parse_rss_response(rss).unwrap().title, "403 episodes");
+  }
 
   #[test]
   fn test_parse_rss_info_complete() {

@@ -94,7 +94,7 @@
     <!-- 刷新失败横幅：保留缓存可浏览，展示失败原因 + 最近成功刷新时间 + 重试（AC-10） -->
     <div v-if="refreshError" class="refresh-banner" role="alert">
       <div class="refresh-banner-text">
-        <span>{{ $t('podcast.refreshFailedBanner', { message: refreshError }) }}</span>
+        <span>{{ refreshFailureText }}</span>
         <span v-if="lastRefreshText" class="banner-sub">{{ lastRefreshText }}</span>
       </div>
       <button type="button" class="console-btn" :disabled="refreshLoading" @click="$emit('retry-refresh')">
@@ -265,6 +265,22 @@ defineEmits<{
 }>()
 
 const { t } = useI18n()
+const refreshFailureText = computed(() => {
+  let message = props.refreshError
+  if (
+    message === 'RSS access denied (403)' ||
+    message === 'Failed to fetch RSS: HTTP 403 Forbidden'
+  ) {
+    message = t('podcast.rssAccessDenied')
+  } else if (message === 'Received a web page instead of RSS') {
+    message = t('podcast.rssWebPage')
+  } else if (message === 'Invalid RSS document') {
+    message = t('podcast.rssInvalid')
+  }
+  return t(props.episodes.length ? 'podcast.refreshFailedBanner' : 'podcast.refreshFailedNoCache', {
+    message,
+  })
+})
 const library = usePodcastLibrary()
 const {
   episodeStateOf,

@@ -36,6 +36,7 @@ export default {
   member: '执行成员',
   noMembers: '请选择已绑定本机 Codex 的可用成员',
   pickGroup: '选择群组',
+  pickGroupFirst: '请先选择群组',
   pickMember: '选择成员',
   schedule: '时间规则',
   time: '时间',

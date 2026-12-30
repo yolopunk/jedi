@@ -72,6 +72,7 @@
           size="x-small"
           variant="text"
           class="header-action-btn"
+          :aria-label="$t(themeTooltip)"
           @click="toggleTheme"
         >
           <v-icon :icon="themeIcon" size="16" />

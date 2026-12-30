@@ -34,6 +34,7 @@ export default {
   member: 'Member',
   noMembers: 'Pick a member bound to the local Codex installation',
   pickGroup: 'Pick a group',
+  pickGroupFirst: 'Pick a group first',
   pickMember: 'Pick a member',
   schedule: 'Schedule',
   time: 'Time',

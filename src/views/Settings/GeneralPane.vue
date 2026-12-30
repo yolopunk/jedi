@@ -324,7 +324,7 @@
         <div class="item">
           <b class="grow">{{ t('desktop.settings.general.advancedHostsPath') }}</b>
           <span class="hosts-row">
-            <input class="txt hosts-path" type="text" readonly :value="hostsPath" />
+            <input class="txt hosts-path" type="text" readonly :value="hostsPath" :aria-label="t('desktop.settings.general.advancedHostsPath')" />
             <button
               type="button"
               class="btn outline small"

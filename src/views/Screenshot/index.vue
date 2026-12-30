@@ -58,7 +58,7 @@
           <input v-model="searchName" type="search" class="shot-search" :aria-label="t('screenshot.searchName')" :placeholder="t('screenshot.searchName')" />
           <label class="density-control">
             <v-icon :icon="mdiImageSizeSelectLarge" size="15" aria-hidden="true" />
-            <input v-model.number="thumbnailSize" type="range" min="220" max="380" step="20" :aria-label="t('desktop.capture.thumbSize')" />
+            <input v-model.number="thumbnailSize" type="range" min="220" max="380" step="20" :aria-label="t('desktop.capture.thumbSize')" :title="t('desktop.capture.thumbSize')" />
           </label>
           <button class="btn" type="button" :class="{ selected: selectMode }" :aria-pressed="selectMode" @click="toggleSelectMode">
             <v-icon :icon="mdiCheckCircleOutline" size="15" aria-hidden="true" />
@@ -1144,11 +1144,12 @@ h1, h2, h3, p { margin: 0; }
 .kbd-chip {
   padding: 2px 6px;
   border-radius: 5px;
-  background: rgb(255 255 255 / 0.22);
-  font: 700 10px var(--jedi-font-mono);
+  /* 压暗而非提亮：按键提示沿用按钮文字色，亮色下白字在提亮的小片上不足 4.5:1 */
+  background: rgb(0 0 0 / 0.16);
+  font: 700 11px var(--jedi-font-mono);
   letter-spacing: 0.04em;
 }
-.kbd-hint { font: 400 10px var(--jedi-font-mono); color: var(--text-muted); }
+.kbd-hint { font: 400 11px var(--jedi-font-mono); color: var(--text-muted); }
 
 /* ---- 页头 ---- */
 .capture-head { padding-top: 8px; }
@@ -1466,7 +1467,7 @@ h1 { font-size: 27px; font-weight: 600; letter-spacing: -0.6px; line-height: 1.3
   overflow-y: auto;
   overflow-x: hidden;
 }
-.rail-year { align-self: center; margin-bottom: 8px; font: 400 8.5px var(--jedi-font-mono); color: var(--text-muted); }
+.rail-year { align-self: center; margin-bottom: 8px; font: 400 10px var(--jedi-font-mono); color: var(--text-muted); }
 .rail-day {
   width: 100%;
   display: flex;
@@ -1481,7 +1482,7 @@ h1 { font-size: 27px; font-weight: 600; letter-spacing: -0.6px; line-height: 1.3
 }
 .rail-day:hover { background: rgb(var(--ink-rgb) / 0.04); }
 .rail-day.active { background: rgb(var(--accent-rgb) / 0.1); border-left-color: var(--accent); }
-.rail-label { font: 400 8.5px var(--jedi-font-mono); color: var(--text-muted); }
+.rail-label { font: 400 10px var(--jedi-font-mono); color: var(--text-muted); }
 .rail-day.active .rail-label { color: var(--accent); font-weight: 700; }
 .rail-dot { width: 4px; height: 4px; border-radius: 999px; background: var(--border-strong); }
 .rail-day.active .rail-dot { background: var(--accent); }

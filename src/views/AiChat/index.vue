@@ -1686,7 +1686,7 @@ onMounted(async () => {
 .markdown-body th {
   background:rgb(var(--ink-rgb) / 0.04);
   font-weight: 600;
-  color: var(--bg-elevated);
+  color: var(--text);
 }
 
 /* highlight.js token palette (GitHub-dark-ish), scoped to chat code */

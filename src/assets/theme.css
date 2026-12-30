@@ -287,6 +287,13 @@
   --v-theme-on-warning: 9, 9, 11;
 }
 
+/* Vuetify 会在组件根节点（.v-theme--dark）上重新生成 surface-bright 等变量并盖过上面的桥接值，
+   其自动推算出的偏紫色会让开关关闭态的滑块偏离中性灰；关闭态没有内联样式，这里按主题显式定色。 */
+.dark-theme .v-switch__thumb {
+  background-color: var(--text);
+  color: var(--bg-elevated);
+}
+
 /* =========================================================
    Global Resets & Utilities
    ========================================================= */

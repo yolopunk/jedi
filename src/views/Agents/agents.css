@@ -134,6 +134,11 @@
   opacity: 1;
 }
 
+/* 原生 select 不会自动省略过长的选项文字，截断处补上省略号 */
+select.agents-input {
+  text-overflow: ellipsis;
+}
+
 .agents-input[aria-invalid='true'] {
   border-color: var(--danger);
 }

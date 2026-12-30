@@ -106,6 +106,7 @@
         type="button"
         class="nav"
         :class="{ selected: isPrefix('/agents/chat') && chat.currentSessionId === session.id }"
+        :title="session.title || undefined"
         @click="openSession(session)"
       >
         <v-icon :icon="mdiMessageOutline" size="18" />

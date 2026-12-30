@@ -369,7 +369,8 @@ onUnmounted(() => document.removeEventListener('keydown', onDocumentKeydown))
 .btn-deny {
   background: transparent;
   color: var(--text);
-  border: 1px solid var(--border);
+  /* 卡片带警告/危险底色，暗色下 --border 会没入背景 */
+  border: 1px solid var(--border-strong, var(--border));
 }
 
 .btn-deny:hover {

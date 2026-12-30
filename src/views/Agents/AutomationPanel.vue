@@ -248,7 +248,7 @@
             <div class="auto-field">
               <label class="agents-field-label" for="automation-member">{{ t('desktop.tasks.member') }}</label>
               <select id="automation-member" v-model="draft.memberId" class="agents-input" :disabled="!members.length">
-                <option value="" disabled>{{ members.length ? t('desktop.tasks.pickMember') : t('desktop.tasks.noMembers') }}</option>
+                <option value="" disabled>{{ !draft.groupId ? t('desktop.tasks.pickGroupFirst') : members.length ? t('desktop.tasks.pickMember') : t('desktop.tasks.noMembers') }}</option>
                 <option v-for="m in members" :key="m.id" :value="m.id">{{ m.name }} · {{ m.role }}</option>
               </select>
             </div>

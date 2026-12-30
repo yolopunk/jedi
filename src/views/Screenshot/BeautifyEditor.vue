@@ -93,7 +93,7 @@
           <strong>{{ t('screenshot.exportSize', { w: exportWidth, h: exportHeight }) }}</strong>
           <span>{{ t('screenshot.saveAsCopy') }}</span>
         </div>
-        <v-btn color="primary" rounded="lg" :prepend-icon="mdiContentSaveOutline" :loading="saving" :disabled="!ready" @click="save">{{ t('desktop.capture.beautyPanel.exportImage') }}</v-btn>
+        <v-btn rounded="lg" class="export-btn" :prepend-icon="mdiContentSaveOutline" :loading="saving" :disabled="!ready" @click="save">{{ t('desktop.capture.beautyPanel.exportImage') }}</v-btn>
       </div>
     </aside>
   </div>
@@ -1113,18 +1113,18 @@ p { margin-top: 5px; color: var(--text-muted); font-size: 11px; line-height: 1.6
 .swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .swatches button { min-width: 0; padding: 4px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--text-muted); cursor: pointer; transition: border-color var(--motion-fast), background var(--motion-fast), color var(--motion-fast); }
 .swatches button > span { display: block; aspect-ratio: 1.25; border: 1px solid rgb(var(--text-rgb) / 0.12); border-radius: 7px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08); }
-.swatches button small { display: block; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 9px; }
+.swatches button small { display: block; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .swatches button:hover { background: rgb(var(--text-rgb) / 0.045); color: var(--text); }
 .swatches button[aria-pressed="true"] { border-color: rgb(var(--accent-rgb) / 0.5); background: rgb(var(--accent-rgb) / 0.1); color: var(--accent); }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .color-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
-.color-row label { display: flex; flex-direction: column; gap: 7px; color: var(--text-muted); font-size: 10px; }
+.color-row label { display: flex; flex-direction: column; gap: 7px; color: var(--text-muted); font-size: 12px; }
 .color-field { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 5px 7px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-canvas); }
 input[type="color"] { width: 26px; height: 24px; flex: 0 0 auto; padding: 0; border: 0; border-radius: 5px; background: transparent; cursor: pointer; }
 .color-field code { min-width: 0; overflow: hidden; color: var(--text-muted); font: 9px var(--jedi-font-mono); text-overflow: ellipsis; }
 .geometry-section { display: flex; flex-direction: column; gap: 16px; }
 .geometry-section .section-heading { margin-bottom: -2px; }
-.slider-label { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px 12px; color: var(--text-muted); font-size: 11px; }
+.slider-label { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px 12px; color: var(--text-muted); font-size: 12px; }
 .slider-label > input[type="range"] { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .value-input { display: flex; align-items: center; gap: 2px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-canvas); }
 .value-input small { color: var(--text-muted); font: 9px var(--jedi-font-mono); }
@@ -1132,9 +1132,11 @@ input[type="color"] { width: 26px; height: 24px; flex: 0 0 auto; padding: 0; bor
 .reset-btn { display: flex; align-items: center; gap: 5px; padding: 4px 7px; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); font: 10px var(--jedi-font-ui); cursor: pointer; }
 .reset-btn:hover { background: rgb(var(--text-rgb) / 0.06); color: var(--text); }
 .export-panel { display: flex; flex-direction: column; gap: 13px; padding: 16px 20px 18px; border-top: 1px solid var(--border); background: rgb(var(--text-rgb) / 0.018); }
+/* 不用 color="primary"：Vuetify 的 on-primary 会被组件根节点上生成的主题变量盖成白色，暗色下与浅蓝底对比不足；这里沿用主题的 --accent / --on-accent */
+.export-panel .export-btn { background: var(--accent); color: var(--on-accent); }
 .export-info { display: flex; flex-direction: column; gap: 3px; }
-.export-info strong { font: 600 10px var(--jedi-font-mono); }
-.export-info span { color: var(--text-muted); font-size: 10px; }
+.export-info strong { font: 600 12px var(--jedi-font-mono); }
+.export-info span { color: var(--text-muted); font-size: 11px; }
 @media (max-width: 900px) {
   .beautify-editor { grid-template-columns: 1fr; overflow: auto; }
   .canvas-stage { min-height: 360px; border-right: 0; border-bottom: 1px solid var(--border); }

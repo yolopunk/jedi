@@ -493,3 +493,15 @@ MonitorFrame 新增 web_scale，记录每 CSS 像素对应的定位单位。Linu
 pnpm 10.32.1 verify 通过 25 组回放与生产构建，产物 index-DpFAbpZF.js。cargo fmt --all --check 通过。Windows clippy --locked --all-targets 通过，38 条均为既有警告；Linux custom-protocol 全目标 clippy 通过，37 条既有警告。Windows cargo test --locked 350 通过、4 忽略；Linux 342 通过、3 忽略。Windows 与 Linux 的 toolbar_smoke 示例均通过：Windows 控制条三阶段排除 768/768 像素、33 帧 1.321 秒、取景框边缘 4096 像素不变；Linux 控制条位于选区外 240×64、暂停冻结帧数、15 帧 659 毫秒、图库刷新。WebView2 退出时仍报 1412。
 
 日志为 .zcode/implementation 下 zc-final-verify.log、zc-clippy-windows.log、zc-test-windows.log、zc-smoke-webview2.log、zc-smoke-xvfb.log 和 WSL /var/tmp/jedi-check.d8ZPFgqp 下 zc-clippy-linux.log、zc-test-linux.log。本轮未改前端代码，对照页只更新 24、25 的说明，离线 Edge 复验 29 页、70 图、键盘预览和 390px 布局通过，写回 SHA256 8D8DD17557F22EF915703DE9E436261DDD28A0A0D8FDDEC0E043B105264B8C52。本机无 macOS，Wayland 合成器仍未安装，物理桌面与真实安装程序未实测。本轮由 ZCode 接续 Codex 会话直接实现并验收，接续记录来自本地 rollout 文件。下一轮可考虑安装 Weston 补 Wayland，或在隔离系统上走真实安装与卸载。
+
+### 2026-12-31 · UI/UX 验收
+
+以 v0.12.0 的生产构建在隔离的离线 Edge 中审查，不接入真实数据。主矩阵 30 个状态乘以亮/暗和 1320×880/980×600 四种组合，补充 17 个次级状态（设置其余标签、建群弹窗、Hosts 新建分组与映射、选择模式、无订阅、无搜索结果等）。目检亮色 42 张、暗色 38 张截图，并与 29 张设计稿并排比对。脚本检查文字裁切、横向溢出、小于 24 像素的点击目标、无可访问名称的控件、文字对比度和键盘焦点指示。
+
+结论：四种组合均无横向溢出；暗色主题文字对比度全部达标；焦点候选经真实 Tab 核实为父容器指示、1 像素边框或禁用控件，没有缺失焦点的可用控件。实现与设计稿的主要差异是设置侧栏保留应用入口（设计即如此）、执行详情默认收起、播放页增加音量，均属已定方案。
+
+修复 12 处，均在本地工作区，未提交、未发布。对话 Markdown 表头在两套主题下不可见（颜色取了面板背景 token）。标题栏主题切换按钮和设置高级页的 Hosts 路径框没有可访问名称。自动化计划编辑器的执行成员下拉在未选群组时显示无关的长提示并被硬裁，改为先提示选择群组，原生 select 补省略号。暗色主题 Vuetify 在组件根节点重新生成的 surface-bright 偏紫，开关关闭态滑块改为中性色。美化面板的导出按钮沿用 Vuetify 的白色 on-primary，暗色下与浅蓝底只有 2.85:1，改用主题 token；该面板 9 到 11 像素的标签提到 11 到 12 像素。授权卡的拒绝按钮在暗色警告底上边框不可见，改用 border-strong。截图库主按钮内的快捷键小片白字只有 3.02:1，改为压暗；截图速览的日期栏 8.5 像素提到 10 像素；侧栏会话名补 title；缩略图滑杆补 title。
+
+未修改、待设计决策：亮色主题强调色 #3574f0 对白底和白字对蓝底均为 4.28:1，差 0.22 未达 AA，微调到 #3170ec 即可达标，但旧色值还散落在 settings.css、录屏工具条和十余处播客组件的回退值里，需要整体决定；侧栏与设置选中项、模式按钮、筛选片使用强调色文字压浅蓝底，为 3.4 到 3.8:1；成功色和危险色对白底 4.41 和 4.43:1，语义标签压同色浅底为 3.8 到 4.2:1；Agents 群组页和美化面板有较多 10 到 11 像素的次要文字；标题栏图标按钮 22×22，按间距例外可接受。
+
+证据为 .zcode/implementation 下 ui-audit 的 results-all.json、results-extra.json、results-after.json 与 report 开头的汇总、review-refresh 与 ui-audit/after 下的截图、review-crops 下的设计稿对照图，以及 ui-audit/verify-final.log。pnpm 10.32.1 verify 通过。验证环境是 headless Edge，未覆盖物理桌面、WebView2 真机字体渲染、macOS 与 Wayland。

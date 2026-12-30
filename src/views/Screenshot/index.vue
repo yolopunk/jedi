@@ -1,214 +1,260 @@
 <template>
-  <main class="screenshot-page" :style="{ '--thumbnail-size': `${thumbnailSize}px` }">
-    <div class="screenshot-body">
-      <header class="capture-header">
+  <main class="capture-page">
+    <div class="studio">
+      <!-- 页头：标题 + 导入 / 录屏 / 区域截图 -->
+      <header class="between capture-head">
         <div class="heading">
-          <span class="eyebrow-pill">
-            <span class="pill-dot" aria-hidden="true"></span>
-            {{ t('screenshot.collectionLabel') }}
-          </span>
-          <h1>{{ t('screenshot.galleryTitle') }}</h1>
-          <p>{{ t('screenshot.galleryDescription') }}</p>
+          <h1>{{ t('desktop.capture.title') }}</h1>
+          <small>{{ t('desktop.capture.subtitle') }}</small>
         </div>
-        <div class="capture-actions">
-          <v-btn
-            class="capture-button"
-            color="primary"
-            rounded="lg"
-            size="large"
-            :loading="capturing"
-            @click="startCapture"
-          >
-            <template #prepend><v-icon :icon="mdiCropFree" size="18" aria-hidden="true" /></template>
-            {{ t('screenshot.start') }}
+        <div class="row head-actions">
+          <button class="btn outline" type="button" :disabled="importing" @click="importImage">
+            <v-progress-circular v-if="importing" indeterminate size="15" width="2" />
+            <v-icon v-else :icon="mdiFolderOpenOutline" size="17" aria-hidden="true" />
+            {{ t('screenshot.import') }}
+          </button>
+          <button class="btn outline" type="button" :disabled="capturing" @click="startRecordFlow">
+            <v-icon :icon="mdiVideoOutline" size="17" aria-hidden="true" />
+            {{ t('desktop.capture.recordNav') }}
+          </button>
+          <button class="btn primary" type="button" :disabled="capturing" @click="startCapture">
+            <v-progress-circular v-if="capturing" indeterminate size="15" width="2" />
+            <v-icon v-else :icon="mdiCropFree" size="17" aria-hidden="true" />
+            {{ t('desktop.capture.regionCapture') }}
             <span v-for="part in hotkeyParts" :key="part" class="kbd-chip">{{ part }}</span>
-          </v-btn>
-          <button class="select-toggle" :disabled="settingKeys" :aria-pressed="pinKeys" :class="{ active: pinKeys }" :title="t('screenshot.pinKeys')" @click="togglePinKeys">{{ pinKeys ? '✓ ' : '' }}F3 · {{ t('screenshot.pinPreview') }}</button>
-          <v-btn class="import-button" rounded="lg" size="large" variant="outlined" :loading="importing" @click="importImage">{{ t('screenshot.import') }}</v-btn>
+          </button>
+          <button
+            class="btn ghost"
+            type="button"
+            :disabled="settingKeys"
+            :aria-pressed="pinKeys"
+            :title="t('screenshot.pinKeys')"
+            @click="togglePinKeys"
+          >
+            {{ pinKeys ? '✓ ' : '' }}F3 · {{ t('screenshot.pinPreview') }}
+          </button>
         </div>
       </header>
+
       <v-alert v-if="error" class="gallery-alert" type="error" variant="tonal" closable @click:close="error = ''">{{ error }}</v-alert>
-      <section class="gallery" :aria-label="t('screenshot.recent')" :aria-busy="loading">
-        <div class="gallery-toolbar">
-          <div class="collection-summary">
-            <span class="toolbar-icon"><v-icon :icon="mdiViewGridOutline" size="17" aria-hidden="true" /></span>
-            <span class="summary-text">
-              <strong>{{ t('screenshot.recent') }}</strong>
-              <small>{{ recent.length.toString().padStart(2, '0') }} · {{ formatSize(totalSize) }}</small>
-            </span>
-          </div>
 
-          <span class="toolbar-divider" aria-hidden="true"></span>
-
-          <div class="filter-chips" role="group" :aria-label="t('screenshot.filter.label')">
-            <button
-              v-for="option in filterOptions"
-              :key="option.kind"
-              type="button"
-              class="filter-chip"
-              :class="{ active: filterKind === option.kind }"
-              :aria-pressed="filterKind === option.kind"
-              @click="filterKind = option.kind"
-            >
-              {{ option.label }}
-              <span class="chip-count">{{ option.count.toString().padStart(2, '0') }}</span>
-            </button>
-          </div>
-
-          <input v-model="searchName" type="search" class="shot-search" :aria-label="t('screenshot.searchName')" :placeholder="t('screenshot.searchName')" />
-          <div class="gallery-controls">
-            <label class="density-control">
-              <v-icon :icon="mdiImageSizeSelectLarge" size="15" aria-hidden="true" />
-              <span>{{ t('screenshot.thumbnailSize') }}</span>
-              <input v-model.number="thumbnailSize" type="range" min="220" max="380" step="20" />
-            </label>
-            <span class="toolbar-divider" aria-hidden="true"></span>
-            <button
-              type="button"
-              class="select-toggle"
-              :class="{ active: selectMode }"
-              :aria-pressed="selectMode"
-              @click="toggleSelectMode"
-            >
-              <v-icon :icon="mdiCheckCircleOutline" size="15" aria-hidden="true" />
-              {{ t('screenshot.select') }}
-            </button>
-            <v-btn :icon="mdiRefresh" variant="text" density="comfortable" :loading="loading" :aria-label="t('common.refresh')" @click="loadRecent" />
-          </div>
+      <!-- 工具条：类型页签 + 搜索 / 缩略图 / 批量选择 -->
+      <div class="between list-toolbar">
+        <div class="row tabs" role="group" :aria-label="t('screenshot.filter.label')">
+          <button
+            v-for="option in filterOptions"
+            :key="option.kind"
+            type="button"
+            class="tab"
+            :class="{ selected: filterKind === option.kind }"
+            :aria-pressed="filterKind === option.kind"
+            @click="filterKind = option.kind"
+          >
+            {{ option.label }}
+            <span class="tab-count">{{ option.count }}</span>
+          </button>
         </div>
+        <div class="row toolbar-controls">
+          <input v-model="searchName" type="search" class="shot-search" :aria-label="t('screenshot.searchName')" :placeholder="t('screenshot.searchName')" />
+          <label class="density-control">
+            <v-icon :icon="mdiImageSizeSelectLarge" size="15" aria-hidden="true" />
+            <input v-model.number="thumbnailSize" type="range" min="220" max="380" step="20" :aria-label="t('desktop.capture.thumbSize')" />
+          </label>
+          <button class="btn" type="button" :class="{ selected: selectMode }" :aria-pressed="selectMode" @click="toggleSelectMode">
+            <v-icon :icon="mdiCheckCircleOutline" size="15" aria-hidden="true" />
+            {{ selectMode ? t('desktop.capture.deselect') : t('screenshot.select') }}
+          </button>
+          <button class="btn icon-only" type="button" :aria-label="t('common.refresh')" @click="loadRecent">
+            <v-progress-circular v-if="loading" indeterminate size="15" width="2" />
+            <v-icon v-else :icon="mdiRefresh" size="17" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
 
-        <div v-if="visibleGroups.length" class="gallery-collections">
-          <section v-for="group in visibleGroups" :key="group.key" class="date-group" :aria-label="group.title">
-            <div class="date-heading">
-              <span class="date-mark" aria-hidden="true"></span>
-              <h3>{{ group.title }}</h3>
-              <span>{{ group.items.length.toString().padStart(2, '0') }}</span>
-              <div></div>
-            </div>
-            <div class="photo-columns">
-              <article
-                v-for="(item, index) in group.items"
-                :key="item.path"
-                class="capture-card"
-                :class="{
-                  selected: selectedPaths.has(item.path),
-                  fresh: isFresh(item),
-                  developing: developing.has(item.path),
-                }"
-                :style="{ '--card-delay': `${Math.min(index, 5) * 35}ms` }"
-              >
-                <button
-                  class="capture-open"
-                  type="button"
-                  @click="onCardClick(item)"
-                  @pointerenter="hoverPath = item.path"
-                  @pointerleave="hoverPath = hoverPath === item.path ? '' : hoverPath"
-                >
-                  <div class="thumbnail">
-                    <div class="paper-mat">
-                      <template v-if="item.kind === 'video'">
-                        <div class="thumb-video">
-                          <v-icon :icon="mdiFileVideoOutline" size="28" aria-hidden="true" />
-                          <span>{{ t('screenshot.videoBadge') }}</span>
-                        </div>
-                      </template>
-                      <img v-else-if="!brokenImages.has(item.path)" :key="`${item.path}:${imageRetries[item.path] || 0}`" :src="thumbSrc(item.path)" :alt="item.name" loading="lazy" draggable="false" @error="onThumbError(item.path)" />
-                      <div v-else class="thumb-broken">
-                        <v-icon :icon="mdiImageOffOutline" size="22" aria-hidden="true" />
-                        <span class="thumb-broken-text">{{ t('screenshot.imageMissing') }}</span>
-                      </div>
-                    </div>
-                    <span v-if="kindOf(item) === 'long'" class="kind-badge">{{ t('screenshot.longBadge') }}</span>
-                    <span v-else-if="item.kind === 'video'" class="kind-badge">{{ t('screenshot.videoBadge') }}</span>
-                    <span v-if="isFresh(item)" class="fresh-banner">
-                      <span class="fresh-dot" aria-hidden="true"></span>{{ t('screenshot.freshBadge') }}
-                    </span>
-                  </div>
-                  <div class="card-info">
-                    <span class="capture-name" :title="item.name">{{ item.name }}</span>
-                    <span class="card-meta"><time>{{ formatDate(item.modifiedMs) }}</time><span>{{ formatSize(item.size) }}</span></span>
-                  </div>
-                </button>
-                <button v-if="brokenImages.has(item.path)" type="button" class="thumb-retry" @click="retryThumb(item.path)">{{ t('screenshot.retryImage') }}</button>
-                <button
-                  v-if="selectMode"
-                  type="button"
-                  class="card-check"
-                  :class="{ checked: selectedPaths.has(item.path) }"
-                  :aria-label="t('screenshot.select')"
-                  :aria-pressed="selectedPaths.has(item.path)"
-                  @click.stop="toggleSelect(item.path)"
-                >
-                  <v-icon v-if="selectedPaths.has(item.path)" :icon="mdiCheck" size="12" aria-hidden="true" />
-                </button>
-                <button
-                  v-else
-                  type="button"
-                  class="card-delete"
-                  :aria-label="`${t('screenshot.delete')} ${item.name}`"
-                  :title="t('screenshot.delete')"
-                  @click.stop="askDelete(item)"
-                >
-                  <v-icon :icon="mdiTrashCanOutline" size="14" aria-hidden="true" />
-                </button>
-              </article>
-            </div>
-          </section>
+      <!-- 批量选择条：已选计数 + 移除所选 -->
+      <div v-if="selectMode && selectedPaths.size" class="between quiet select-quiet" role="toolbar" :aria-label="t('screenshot.select')">
+        <span class="quiet-text">
+          {{ t('screenshot.selectedCount', { count: selectedPaths.size }) }}
+          <small>{{ formatSize(selectedSize) }}</small>
+        </span>
+        <div class="row">
+          <button class="btn outline danger" type="button" :disabled="deleteBusy" @click="deleteSelected">
+            <v-icon :icon="mdiTrashCanOutline" size="15" aria-hidden="true" />
+            {{ t('desktop.capture.removeSelected') }}
+          </button>
+          <button class="btn ghost" type="button" @click="clearSelection">{{ t('desktop.capture.deselect') }}</button>
+          <span class="kbd-hint">Del</span>
+        </div>
+      </div>
+
+      <!-- 画廊 -->
+      <section class="gallery" :aria-label="t('screenshot.recent')" :aria-busy="loading">
+        <div v-if="visibleGroups.length" class="shot-grid" :style="{ '--thumbnail-size': `${thumbnailSize}px` }">
+          <article
+            v-for="item in flatItems"
+            :key="item.path"
+            class="capture-card"
+            :class="{
+              selected: selectedPaths.has(item.path),
+              fresh: isFresh(item),
+              developing: developing.has(item.path),
+            }"
+          >
+            <button class="capture-open" type="button" :aria-label="item.name" @click="onCardClick(item)" @pointerenter="hoverPath = item.path" @pointerleave="hoverPath = hoverPath === item.path ? '' : hoverPath">
+              <span class="thumb-frame">
+                <template v-if="item.kind === 'video'">
+                  <span class="thumb-video">
+                    <v-icon :icon="mdiFileVideoOutline" size="30" aria-hidden="true" />
+                    <span>{{ t('desktop.capture.kindBadge.video') }}</span>
+                  </span>
+                </template>
+                <img v-else-if="!brokenImages.has(item.path)" :key="`${item.path}:${imageRetries[item.path] || 0}`" :src="thumbSrc(item.path)" :alt="item.name" loading="lazy" draggable="false" @error="onThumbError(item.path)" />
+                <span v-else class="thumb-broken">
+                  <v-icon :icon="mdiImageOffOutline" size="22" aria-hidden="true" />
+                  <span class="thumb-broken-text">{{ t('screenshot.imageMissing') }}</span>
+                </span>
+                <span class="kind-badge" aria-hidden="true">{{ kindLabel(item) }}</span>
+                <span v-if="isFresh(item)" class="fresh-banner">
+                  <span class="fresh-dot" aria-hidden="true"></span>{{ t('screenshot.freshBadge') }}
+                </span>
+              </span>
+              <span class="between card-info">
+                <b>{{ item.name }}</b>
+                <small><time>{{ formatDate(item.modifiedMs) }}</time></small>
+              </span>
+            </button>
+            <button v-if="brokenImages.has(item.path)" type="button" class="thumb-retry" @click="retryThumb(item.path)">{{ t('screenshot.retryImage') }}</button>
+            <button
+              v-if="selectMode"
+              type="button"
+              class="card-check"
+              :class="{ checked: selectedPaths.has(item.path) }"
+              :aria-label="t('screenshot.select')"
+              :aria-pressed="selectedPaths.has(item.path)"
+              @click.stop="toggleSelect(item.path)"
+            >
+              <v-icon v-if="selectedPaths.has(item.path)" :icon="mdiCheck" size="12" aria-hidden="true" />
+            </button>
+            <button
+              v-else
+              type="button"
+              class="card-delete"
+              :aria-label="`${t('screenshot.delete')} ${item.name}`"
+              :title="t('screenshot.delete')"
+              @click.stop="askDelete(item)"
+            >
+              <v-icon :icon="mdiTrashCanOutline" size="14" aria-hidden="true" />
+            </button>
+          </article>
         </div>
         <div v-else-if="loading" class="gallery-skeleton" :aria-label="t('common.refresh')"><div v-for="i in 6" :key="i" class="skeleton-frame"></div></div>
+        <div v-else-if="recent.length" class="empty-filtered"><p>{{ t('desktop.capture.emptyFiltered') }}</p></div>
         <div v-else-if="!error" class="empty-state">
           <div class="empty-frames" aria-hidden="true"><span></span><span><v-icon :icon="mdiCropFree" size="32" /></span><span></span></div>
           <h3>{{ t('screenshot.recentEmpty') }}</h3><p>{{ t('screenshot.galleryDescription') }}</p>
-          <v-btn variant="tonal" color="primary" :prepend-icon="mdiCrop" :loading="capturing" @click="startCapture">{{ t('screenshot.start') }}</v-btn>
+          <button class="btn primary" type="button" :disabled="capturing" @click="startCapture">
+            <v-icon :icon="mdiCrop" size="17" aria-hidden="true" />
+            {{ t('screenshot.start') }}
+          </button>
         </div>
       </section>
+
+      <!-- 底部快捷入口 -->
+      <div class="between keyline">
+        <button class="btn ghost" type="button" :disabled="!latestImage" @click="openLatest('ocr')">
+          <v-icon :icon="mdiTextRecognition" size="17" aria-hidden="true" />
+          {{ t('desktop.capture.quickLinks.ocr') }}
+        </button>
+        <button class="btn ghost" type="button" :disabled="!latestImage" @click="openLatest('annotate')">
+          <v-icon :icon="mdiPencilOutline" size="17" aria-hidden="true" />
+          {{ t('desktop.capture.quickLinks.annotate') }}
+        </button>
+        <button class="btn ghost" type="button" :disabled="!latestImage" @click="openLatest('beautify')">
+          <v-icon :icon="mdiImageEditOutline" size="17" aria-hidden="true" />
+          {{ t('desktop.capture.quickLinks.beauty') }}
+        </button>
+        <button class="btn ghost" type="button" :disabled="capturing" @click="startLongShot">
+          <v-icon :icon="mdiArrowCollapseDown" size="17" aria-hidden="true" />
+          {{ t('desktop.capture.quickLinks.longShot') }}
+        </button>
+        <button class="btn selected" type="button" :disabled="!latestImage" @click="askAbout(latestImage)">
+          <v-icon :icon="mdiRobotOutline" size="17" aria-hidden="true" />
+          {{ t('desktop.capture.quickLinks.ask') }}
+        </button>
+      </div>
     </div>
 
-    <!-- 多选操作条 -->
-    <transition name="bar-rise">
-      <div v-if="selectMode && selectedPaths.size" class="select-bar" role="toolbar" :aria-label="t('screenshot.select')">
-        <span class="sb-count">{{ t('screenshot.selectedCount', { count: selectedPaths.size }) }}</span>
-        <span class="sb-size">{{ formatSize(selectedSize) }}</span>
-        <span class="sb-divider" aria-hidden="true"></span>
-        <button class="sb-btn sb-danger" type="button" :disabled="deleteBusy" @click="deleteSelected">
-          <v-icon :icon="mdiTrashCanOutline" size="13" aria-hidden="true" />
-          {{ t('screenshot.delete') }}
-        </button>
-        <button class="sb-btn" type="button" @click="clearSelection">{{ t('common.cancel') }}</button>
-        <span class="sb-hint">Del</span>
-      </div>
-    </transition>
-
-    <!-- 快速预览（空格 / 单击卡片） -->
+    <!-- 快速预览：标注 / 美化 / 识别文字 / 截图问答的宿主 -->
     <v-dialog :model-value="!!selected" max-width="1440" transition="dialog-bottom-transition" @update:model-value="selected = null">
-      <div v-if="selected" class="quicklook" :class="{ 'is-beautifying': beautifying }">
-        <header class="ql-topbar">
-          <button class="ql-back" type="button" @click="closePreview">
-            <v-icon :icon="mdiChevronLeft" size="15" aria-hidden="true" />
-            {{ t('screenshot.backToLibrary') }}
-          </button>
-          <span class="ql-divider" aria-hidden="true"></span>
-          <div class="ql-title">
-            <strong>{{ selected.name }}</strong>
-            <small><template v-if="previewPixelLabel">{{ previewPixelLabel }} · </template>{{ formatSize(selected.size) }} · {{ formatDate(selected.modifiedMs) }}</small>
+      <div v-if="selected" class="quicklook">
+        <header class="between ql-topbar">
+          <div class="row">
+            <button class="btn outline" type="button" @click="closePreview">
+              <v-icon :icon="mdiChevronLeft" size="15" aria-hidden="true" />
+              {{ t('desktop.capture.mark.library') }}
+            </button>
+            <span class="ql-divider" aria-hidden="true"></span>
+            <div class="ql-title">
+              <strong>{{ selected.name }}</strong>
+              <small>
+                <template v-if="editorMode !== 'beautify'">{{ t('desktop.capture.mark.previewTag') }} · </template>
+                <template v-if="previewPixelLabel">{{ previewPixelLabel }} · </template>{{ formatSize(selected.size) }} · {{ formatDate(selected.modifiedMs) }}
+              </small>
+            </div>
           </div>
-          <div class="ql-actions">
+          <div class="row ql-actions">
             <template v-if="selected.kind === 'video'">
-              <v-btn variant="flat" color="primary" size="small" :prepend-icon="mdiPlayCircleOutline" @click="openVideo(selected.path)">{{ t('screenshot.openFile') }}</v-btn>
+              <button class="btn primary" type="button" @click="openVideo(selected.path)">
+                <v-icon :icon="mdiPlayCircleOutline" size="16" aria-hidden="true" />
+                {{ t('screenshot.openFile') }}
+              </button>
             </template>
-            <template v-else-if="!beautifying">
-              <v-btn variant="flat" color="primary" size="small" :loading="copyingImage" @click="copyImage">{{ t('screenshot.copyImage') }}</v-btn>
-              <v-btn variant="outlined" size="small" @click="pinCurrent">{{ t('screenshot.pin.action') }}</v-btn>
+            <template v-else-if="!editorMode">
+              <button class="btn primary" type="button" :disabled="copyingImage" @click="copyImage">
+                {{ copyDone ? t('screenshot.copied') : t('screenshot.copyImage') }}
+              </button>
+              <button class="btn outline" type="button" @click="pinCurrent">{{ t('screenshot.pin.action') }}</button>
+              <button class="btn outline" type="button" :class="{ selected: showOcr }" :aria-pressed="showOcr" @click="toggleOcr">
+                <v-icon :icon="mdiTextRecognition" size="16" aria-hidden="true" />
+                {{ t('screenshot.ocr.shortcut') }}
+              </button>
+              <button class="btn selected" type="button" @click="askAbout(selected)">
+                <v-icon :icon="mdiRobotOutline" size="16" aria-hidden="true" />
+                {{ t('desktop.capture.quickLinks.ask') }}
+              </button>
             </template>
-            <v-btn v-if="selected.kind !== 'video'" variant="outlined" size="small" :class="{ 'ql-editing': beautifying }" @click="beautifying = !beautifying">
-              {{ t('screenshot.beautify') }}
-            </v-btn>
-            <v-btn variant="outlined" size="small" color="error" @click="askDelete(selected)">{{ t('screenshot.delete') }}</v-btn>
+            <!-- 标注模式沿用 Mark 页的底栏：识别文字与问答仍可用；复制 / 保存副本在编辑器自己的动作条里 -->
+            <template v-else-if="editorMode === 'annotate'">
+              <button class="btn outline" type="button" @click="toggleOcr">
+                <v-icon :icon="mdiTextRecognition" size="16" aria-hidden="true" />
+                {{ t('screenshot.ocr.shortcut') }}
+              </button>
+              <button class="btn selected" type="button" @click="askAbout(selected)">
+                <v-icon :icon="mdiRobotOutline" size="16" aria-hidden="true" />
+                {{ t('desktop.capture.quickLinks.ask') }}
+              </button>
+            </template>
+            <!-- 查看模式：预览 / 标注 / 美化。标注与美化之间只切换模式，同一编辑器实例不重建，标注不丢 -->
+            <div v-if="selected.kind !== 'video'" class="mode-switch" role="group" :aria-label="t('desktop.capture.editor.switchLabel')">
+              <button type="button" class="btn mode-btn" :class="{ selected: editorMode === null }" :aria-pressed="editorMode === null" @click="editorMode = null">
+                <v-icon :icon="mdiEyeOutline" size="15" aria-hidden="true" />
+                {{ t('desktop.capture.editor.preview') }}
+              </button>
+              <button type="button" class="btn mode-btn" :class="{ selected: editorMode === 'annotate' }" :aria-pressed="editorMode === 'annotate'" :title="t('desktop.capture.mark.annotateHint')" @click="editorMode = 'annotate'">
+                <v-icon :icon="mdiPencilOutline" size="15" aria-hidden="true" />
+                {{ t('desktop.capture.editor.annotate') }}
+              </button>
+              <button type="button" class="btn mode-btn" :class="{ selected: editorMode === 'beautify' }" :aria-pressed="editorMode === 'beautify'" @click="editorMode = 'beautify'">
+                <v-icon :icon="mdiImageEditOutline" size="15" aria-hidden="true" />
+                {{ t('desktop.capture.editor.beauty') }}
+              </button>
+            </div>
+            <button class="btn outline danger" type="button" @click="askDelete(selected)">{{ t('screenshot.delete') }}</button>
           </div>
         </header>
 
         <div class="ql-body">
-          <BeautifyEditor v-if="beautifying && selected.kind !== 'video'" class="ql-editor" :path="selected.path" @saved="onStyledSaved" />
+          <BeautifyEditor v-if="editorMode && selected.kind !== 'video'" class="ql-editor" :path="selected.path" :mode="editorMode ?? 'beautify'" @saved="onStyledSaved" @notice="showNote" />
           <template v-else>
             <!-- 日期时间轴 -->
             <aside class="ql-rail" aria-label="Dates">
@@ -239,7 +285,7 @@
                 @pointercancel="onPanEnd"
                 @lostpointercapture="onPanEnd"
               >
-                <div v-if="previewFailed" role="alert" class="thumb-broken"><span>{{ t('screenshot.imageMissing') }}</span><v-btn variant="text" @click="retryThumb(selected.path); previewFailed = false">{{ t('screenshot.retryImage') }}</v-btn></div>
+                <div v-if="previewFailed" role="alert" class="thumb-broken"><span>{{ t('screenshot.imageMissing') }}</span><button class="btn outline" type="button" @click="retryThumb(selected.path); previewFailed = false">{{ t('screenshot.retryImage') }}</button></div>
                 <div v-else-if="selected.kind === 'video'" class="stage-video">
                   <video class="preview-video" :src="thumbSrc(selected.path)" controls playsinline></video>
                 </div>
@@ -269,12 +315,12 @@
                     <span v-if="item.path === selected.path" class="strip-underline" aria-hidden="true"></span>
                   </button>
                 </div>
-                <span class="strip-count">{{ stripIndex.toString().padStart(2, '0') }} / {{ recent.length }}</span>
+                <span class="strip-count">{{ (stripIndex + 1).toString().padStart(2, '0') }} / {{ recent.length }}</span>
               </div>
             </div>
 
-            <!-- 识别文字 -->
-            <OcrPanel v-if="showOcr && selected.kind !== 'video'" :path="selected.path" />
+            <!-- 识别文字：面板里的「标注」直接进入标注模式，不再绕道美化 -->
+            <OcrPanel v-if="showOcr && selected.kind !== 'video'" :key="selected.path" v-model="ocrDraft" :path="selected.path" @annotate="editorMode = 'annotate'" />
           </template>
         </div>
       </div>
@@ -286,22 +332,36 @@
         <h3 class="delete-title">{{ deleting.name ? t('screenshot.deleteTitle') : t('screenshot.deleteBatchTitle', { count: selectedPaths.size }) }}</h3>
         <p class="delete-text">{{ deleting.name ? t('screenshot.deleteConfirm', { name: deleting.name }) : t('screenshot.deleteBatchConfirm', { count: selectedPaths.size }) }}</p>
         <div class="delete-actions">
-          <button class="console-btn" type="button" @click="deleting = null">{{ t('common.cancel') }}</button>
-          <button class="console-btn danger" type="button" :disabled="deleteBusy" @click="confirmDelete">
+          <button class="btn outline" type="button" @click="deleting = null">{{ t('common.cancel') }}</button>
+          <button class="btn solid-danger" type="button" :disabled="deleteBusy" @click="confirmDelete">
             {{ deleteBusy ? '…' : t('screenshot.delete') }}
           </button>
         </div>
       </div>
     </v-dialog>
 
-    <!-- 存入提示（捕捉反馈 · 第三帧） -->
+    <!-- 操作提示（设计稿的 feedback 浮条） -->
     <transition name="bar-rise">
-      <div v-if="savedToast" class="saved-toast" role="status">
+      <div v-if="note" class="feedback" role="status">
+        <span class="feedback-text">{{ note }}</span>
+        <button class="feedback-dismiss" type="button" :aria-label="t('common.close')" @click="dismissNote">
+          <v-icon :icon="mdiClose" size="15" aria-hidden="true" />
+        </button>
+      </div>
+    </transition>
+
+    <!-- 存入提示（捕捉反馈） -->
+    <transition name="bar-rise">
+      <div v-if="savedToast" class="feedback saved-feedback" role="status">
         <span class="st-check" aria-hidden="true">
           <v-icon :icon="mdiCheck" size="9" aria-hidden="true" />
         </span>
-        <span class="st-text">{{ t('screenshot.savedToast') }}</span>
-        <button v-if="savedToastPath" class="st-action" type="button" @click="pinFresh(savedToastPath)">{{ t('screenshot.pin.action') }}</button>
+        <span class="feedback-text">{{ t('screenshot.savedToast') }}</span>
+        <button v-if="savedVideo" class="feedback-action open-video" type="button" @click="openVideo(savedToastPath)">{{ t('screenshot.openFile') }}</button>
+        <button v-else-if="savedToastPath" class="feedback-action" type="button" @click="pinFresh(savedToastPath)">{{ t('screenshot.pin.action') }}</button>
+        <button class="feedback-dismiss" type="button" :aria-label="t('common.close')" @click="savedToastPath = ''">
+          <v-icon :icon="mdiClose" size="15" aria-hidden="true" />
+        </button>
       </div>
     </transition>
   </main>
@@ -309,23 +369,32 @@
 
 <script setup lang="ts">
 import {
+  mdiArrowCollapseDown,
   mdiCheck,
   mdiCheckCircleOutline,
   mdiChevronLeft,
+  mdiClose,
   mdiCrop,
   mdiCropFree,
+  mdiEyeOutline,
   mdiFileVideoOutline,
+  mdiFolderOpenOutline,
+  mdiImageEditOutline,
   mdiImageOffOutline,
   mdiImageSizeSelectLarge,
+  mdiPencilOutline,
   mdiPlayCircleOutline,
   mdiRefresh,
+  mdiRobotOutline,
+  mdiTextRecognition,
   mdiTrashCanOutline,
-  mdiViewGridOutline,
+  mdiVideoOutline,
 } from '@mdi/js'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { openAsk, pendingAsk } from '@/agent/desktopAsk'
 import {
   copyScreenshotFile,
   deleteScreenshot,
@@ -333,6 +402,7 @@ import {
   listScreenshots,
   openScreenshotFile,
   pinScreenshotFile,
+  type recognizeScreenshot,
   type ScreenshotItem,
   screenshotBegin,
   setPinKeys,
@@ -386,22 +456,27 @@ function kindOf(item: ScreenshotItem): Exclude<FilterKind, 'all'> {
   return 'image'
 }
 
+/** 角标文案：设计稿措辞（截图 / 长截图 / 录屏） */
+function kindLabel(item: ScreenshotItem): string {
+  return t(`desktop.capture.kindBadge.${kindOf(item)}`)
+}
+
 const filterKind = ref<FilterKind>('all')
 const filterOptions = computed(() => [
-  { kind: 'all' as FilterKind, label: t('screenshot.filter.all'), count: recent.value.length },
+  { kind: 'all' as FilterKind, label: t('desktop.capture.tabs.all'), count: recent.value.length },
   {
     kind: 'image' as FilterKind,
-    label: t('screenshot.filter.image'),
+    label: t('desktop.capture.tabs.image'),
     count: recent.value.filter(item => kindOf(item) === 'image').length,
   },
   {
     kind: 'long' as FilterKind,
-    label: t('screenshot.filter.long'),
+    label: t('desktop.capture.tabs.long'),
     count: recent.value.filter(item => kindOf(item) === 'long').length,
   },
   {
     kind: 'video' as FilterKind,
-    label: t('screenshot.filter.video'),
+    label: t('desktop.capture.tabs.video'),
     count: recent.value.filter(item => kindOf(item) === 'video').length,
   },
 ])
@@ -420,7 +495,28 @@ const visibleGroups = computed(() =>
     .filter(group => group.items.length > 0)
 )
 
-const totalSize = computed(() => recent.value.reduce((sum, item) => sum + item.size, 0))
+/** 设计稿为平铺网格：分组仅用于筛选与日期轴，画廊展示用扁平列表 */
+const flatItems = computed(() => visibleGroups.value.flatMap(group => group.items))
+
+/** 最新一张图片：底部快捷入口（识别 / 美化 / 问答）的默认对象 */
+const latestImage = computed(() => recent.value.find(item => item.kind !== 'video') ?? null)
+
+// ---- 操作提示（feedback 浮条）----
+
+const note = ref('')
+let noteTimer: number | null = null
+
+function showNote(message: string) {
+  note.value = message
+  if (noteTimer) window.clearTimeout(noteTimer)
+  noteTimer = window.setTimeout(dismissNote, 8000)
+}
+
+function dismissNote() {
+  note.value = ''
+  if (noteTimer) window.clearTimeout(noteTimer)
+  noteTimer = null
+}
 
 // ---- 多选 ----
 
@@ -459,6 +555,7 @@ const FRESH_WINDOW_MS = 5 * 60 * 1000
 /** 本会话内新入库的路径：播放显影动画 */
 const developing = ref(new Set<string>())
 const savedToastPath = ref('')
+const savedVideo = computed(() => /\.mp4$/i.test(savedToastPath.value))
 let savedToastTimer: number | null = null
 const savedToast = computed(() => !!savedToastPath.value)
 
@@ -486,10 +583,18 @@ async function pinFresh(path: string) {
 }
 
 // ---- 预览（快速预览）----
-
+/**
+ * 编辑器模式：annotate = 标注（Mark），beautify = 美化（Beauty），null = 纯预览。
+ * 两种编辑模式共用同一个 BeautifyEditor 实例，只切换 mode，标注不会因切换而丢失。
+ */
+type EditorMode = 'annotate' | 'beautify'
 const selected = ref<ScreenshotItem | null>(null)
-const beautifying = ref(false)
+const editorMode = ref<EditorMode | null>(null)
 const showOcr = ref(false)
+// 仅在本次预览内保留校对内容，切换图片或退出预览即清空。
+const ocrDraft = ref<Awaited<ReturnType<typeof recognizeScreenshot>> | null>(null)
+let copyTimer: number | undefined
+let previewVersion = 0
 const copyingImage = ref(false)
 const copyDone = ref(false)
 const previewZoom = ref<'fit' | 'actual'>('fit')
@@ -525,7 +630,7 @@ function jumpToGroup(group: { items: ScreenshotItem[] }) {
 
 function selectItem(item: ScreenshotItem) {
   selected.value = item
-  beautifying.value = false
+  editorMode.value = null
 }
 
 function onCardClick(item: ScreenshotItem) {
@@ -545,12 +650,23 @@ function closePreview() {
   selected.value = null
 }
 
+/** 预览里的按键：Esc 收起、← → 切换、空格收起。编辑器与文字输入各自处理按键，不在这里抢。 */
 function onPreviewKeyDown(event: KeyboardEvent) {
-  if (!selected.value || beautifying.value) return
+  if (!selected.value || editorMode.value) return
+  const target = event.target as HTMLElement | null
+  const typing =
+    !!target &&
+    (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
   if (event.key === 'Escape') {
     event.preventDefault()
     closePreview()
-  } else if (event.key === 'ArrowLeft') {
+    return
+  }
+  // 正在输入文字（如识别结果）时不切换、不收起
+  if (typing) return
+  // 焦点在按钮等控件上时空格交给控件自己触发
+  if (event.key === ' ' && target?.closest('button, a, [role="button"]')) return
+  if (event.key === 'ArrowLeft') {
     event.preventDefault()
     const prev = (stripIndex.value - 1 + recent.value.length) % recent.value.length
     selectByIndex(prev)
@@ -564,19 +680,30 @@ function onPreviewKeyDown(event: KeyboardEvent) {
   }
 }
 
+/** 识别文字面板开关：从标注 / 美化模式进入时先回到预览（编辑器卸载前会把标注写入草稿） */
+function toggleOcr() {
+  if (editorMode.value) editorMode.value = null
+  showOcr.value = !showOcr.value
+}
+
 async function copyImage() {
   const target = selected.value
   if (!target || copyingImage.value) return
+  const version = previewVersion
+  window.clearTimeout(copyTimer)
+  copyDone.value = false
   copyingImage.value = true
   try {
     await copyScreenshotFile(target.path)
+    if (version !== previewVersion) return
     error.value = ''
     copyDone.value = true
-    window.setTimeout(() => {
+    copyTimer = window.setTimeout(() => {
       copyDone.value = false
     }, 2200)
   } catch (err) {
-    error.value = t('screenshot.copyImageFailed', { message: String(err) })
+    if (version === previewVersion)
+      error.value = t('screenshot.copyImageFailed', { message: String(err) })
   } finally {
     copyingImage.value = false
   }
@@ -592,6 +719,36 @@ async function pinCurrent() {
   }
 }
 
+/** 截图问答：用户主动点击才附加这张图片，问答面板可预览，不自动发送 */
+function askAbout(item: ScreenshotItem | null) {
+  if (!item) {
+    showNote(t('desktop.capture.ask.needImage'))
+    return
+  }
+  try {
+    openAsk({
+      title: t('desktop.capture.ask.title'),
+      text: '',
+      imagePath: item.path,
+    })
+  } catch (err) {
+    showNote(t('desktop.capture.ask.failed', { message: String(err) }))
+  }
+}
+
+/** 底部快捷入口：识别文字 / 标注 / 图片美化（作用于最新一张图片） */
+async function openLatest(target: 'ocr' | EditorMode) {
+  const item = latestImage.value
+  if (!item) {
+    showNote(t('screenshot.recentEmpty'))
+    return
+  }
+  selected.value = item
+  await nextTick()
+  editorMode.value = target === 'ocr' ? null : target
+  showOcr.value = target === 'ocr'
+}
+
 const previewPixelLabel = computed(() =>
   previewPixels.value ? t('screenshot.pixelSize', previewPixels.value) : ''
 )
@@ -602,14 +759,21 @@ const previewStyle = computed(() => {
   return undefined
 })
 
-watch(selected, item => {
-  showOcr.value = !!item && item.kind !== 'video'
-  previewFailed.value = false
-  previewZoom.value = 'fit'
-  previewPixels.value = null
-  panning.value = false
-  beautifying.value = false
-})
+watch(
+  () => selected.value?.path,
+  () => {
+    previewVersion++
+    window.clearTimeout(copyTimer)
+    copyDone.value = false
+    ocrDraft.value = null
+    showOcr.value = false
+    previewFailed.value = false
+    previewZoom.value = 'fit'
+    previewPixels.value = null
+    panning.value = false
+    editorMode.value = null
+  }
+)
 
 function onPreviewLoad(event: Event) {
   const img = event.target as HTMLImageElement
@@ -692,12 +856,12 @@ async function openCapturedOcr(event: Event) {
   if (!path) return
   await loadRecent()
   const item = recent.value.find(entry => entry.path === path)
-  if (item) {
-    selected.value = item
-    await Promise.resolve()
-    beautifying.value = event.type === 'jedi-screenshot-edit'
-    showOcr.value = !beautifying.value
-  }
+  if (!item) return
+  selected.value = item
+  await nextTick()
+  // 覆盖层来的「编辑」即标注：进入标注模式，而不是美化
+  editorMode.value = event.type === 'jedi-screenshot-edit' ? 'annotate' : null
+  showOcr.value = !editorMode.value
 }
 
 async function startCapture() {
@@ -711,6 +875,17 @@ async function startCapture() {
   } finally {
     capturing.value = false
   }
+}
+
+/** 录屏与长截图都要先经覆盖窗框选区域；这里触发框选并提示后续入口 */
+async function startRecordFlow() {
+  await startCapture()
+  if (!error.value) showNote(t('desktop.capture.recordHint'))
+}
+
+async function startLongShot() {
+  await startCapture()
+  if (!error.value) showNote(t('desktop.capture.longShotHint'))
 }
 
 /** 导入本地图片到截图库 */
@@ -732,15 +907,34 @@ async function importImage() {
   }
 }
 
-async function loadRecent() {
-  if (loading.value) return
+let refreshInFlight: Promise<void> | null = null
+let refreshRequested = false
+
+function loadRecent(): Promise<void> {
+  if (disposed) return Promise.resolve()
+  refreshRequested = true
+  refreshInFlight ??= Promise.resolve().then(refreshRecent)
+  return refreshInFlight
+}
+
+async function refreshRecent() {
   loading.value = true
   error.value = ''
   try {
-    recent.value = await listScreenshots()
-  } catch (err) {
-    error.value = t('screenshot.loadFailed', { message: String(err) })
+    // 读取期间的保存和焦点事件合并为下一次读取，丢弃过期快照。
+    while (refreshRequested && !disposed) {
+      refreshRequested = false
+      try {
+        const items = await listScreenshots()
+        if (!disposed && !refreshRequested) recent.value = items
+      } catch (err) {
+        if (!disposed && !refreshRequested) {
+          error.value = t('screenshot.loadFailed', { message: String(err) })
+        }
+      }
+    }
   } finally {
+    refreshInFlight = null
     loading.value = false
   }
 }
@@ -784,6 +978,7 @@ async function confirmDelete() {
       if (selected.value && removed.has(selected.value.path)) selected.value = null
       if (!failures.length) selectMode.value = false
     }
+    if (refreshInFlight) refreshRequested = true
     deleting.value = null
   } catch (err) {
     error.value = t('screenshot.deleteFailed', { message: String(err) })
@@ -823,15 +1018,17 @@ let disposed = false
 const hoverPath = ref('')
 
 function onGlobalKeyDown(event: KeyboardEvent) {
+  if (pendingAsk.value) return
+  // 预览打开时整块键盘归预览：批选删除键不能越过对话框去删图库里的所选
+  if (selected.value) {
+    onPreviewKeyDown(event)
+    return
+  }
   if (selectMode.value && (event.key === 'Delete' || event.key === 'Backspace')) {
     if (selectedPaths.value.size && !deleting.value) {
       event.preventDefault()
       deleteSelected()
     }
-    return
-  }
-  if (selected.value) {
-    onPreviewKeyDown(event)
     return
   }
   // 快速预览：空格打开悬停项（Finder 式），再按一次收回
@@ -851,11 +1048,12 @@ onMounted(async () => {
   window.addEventListener('jedi-screenshot-edit', openCapturedOcr)
   try {
     const stop = await listen<string>('screenshot-saved', event => {
+      if (disposed) return
       onScreenshotSaved(event.payload)
       void loadRecent()
     })
-    if (disposed) stop()
-    else unlisten = stop
+    if (disposed) return stop()
+    unlisten = stop
     const stopNotice = await listen<string[]>('screenshot-notice', event =>
       showNoticeCodes(event.payload)
     )
@@ -868,9 +1066,12 @@ onMounted(async () => {
 })
 onUnmounted(() => {
   disposed = true
+  previewVersion++
+  window.clearTimeout(copyTimer)
   unlisten?.()
   unlistenNotice?.()
   if (savedToastTimer) window.clearTimeout(savedToastTimer)
+  if (noteTimer) window.clearTimeout(noteTimer)
   window.removeEventListener('focus', loadRecent)
   window.removeEventListener('keydown', onGlobalKeyDown)
   window.removeEventListener('jedi-screenshot-ocr', openCapturedOcr)
@@ -879,150 +1080,175 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.shot-search {
-  width: 135px;
-  min-width: 80px;
-  padding: 5px 8px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  color: var(--text);
-  font-size: 12px;
-}
+/* ===== 设计令牌（Capture / Mark / Beauty / Ocr / Record / ShotAI 设计稿） ===== */
+h1, h2, h3, p { margin: 0; }
 
-.screenshot-page {
+.capture-page {
   position: relative;
   height: 100%;
   overflow: auto;
   color: var(--text);
   background: var(--bg);
-  container-type: inline-size;
 }
-.screenshot-body { width: min(1500px, 100%); min-height: 100%; margin: 0 auto; padding: clamp(26px, 3.4vw, 46px) clamp(28px, 4vw, 58px) 40px; }
-h1, h2, h3, p { margin: 0; }
-.capture-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 32px; padding: 4px 2px 0; }
-.heading { max-width: 620px; }
-.eyebrow-pill {
+
+/* 设计稿 .studio：居中列布局 */
+.studio {
+  width: 100%;
+  max-width: 1170px;
+  margin: 0 auto;
+  padding: 10px clamp(18px, 3.4vw, 54px) 96px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+/* 设计稿的 row / between 布局原语 */
+.row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; min-width: 0; }
+.between { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+
+/* ---- 按钮：tint 悬停 / outline / primary / selected / ghost ---- */
+.btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 9px 0 7px;
-  border: 1px solid rgb(var(--accent-rgb) / 0.28);
-  border-radius: 999px;
-  background: rgb(var(--accent-rgb) / 0.08);
-  color: var(--accent);
-  font: 600 10px/1.6 var(--jedi-font-ui);
-  letter-spacing: 0.06em;
+  justify-content: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: 500 13px/1.4 var(--jedi-font-ui);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--motion-fast), color var(--motion-fast), box-shadow var(--motion-fast), filter var(--motion-fast);
 }
-.pill-dot { width: 12px; height: 12px; border-radius: 3px; background: var(--accent); }
-h1 { margin-top: 12px; font-size: clamp(26px, 2.6vw, 30px); font-weight: 700; letter-spacing: -0.02em; line-height: 1.16; }
-.heading p { max-width: 520px; margin-top: 8px; color: var(--text-muted); font-size: 12.5px; line-height: 1.7; }
-.capture-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex-shrink: 0; padding-top: 4px; }
-.capture-button { min-width: 132px; }
+.btn:hover:not(:disabled) { background: rgb(var(--accent-rgb) / 0.1); color: var(--accent); }
+.btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn:active:not(:disabled) { transform: scale(0.985); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.btn.outline { border: 1px solid var(--border); background: var(--bg); }
+.btn.outline:hover:not(:disabled) { border-color: rgb(var(--accent-rgb) / 0.45); }
+.btn.primary { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.btn.primary:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); filter: brightness(0.91); }
+.btn.solid-danger { background: var(--danger); color: #fff; font-weight: 600; }
+.btn.solid-danger:hover:not(:disabled) { background: var(--danger); color: #fff; filter: brightness(0.92); }
+.btn.selected { color: var(--accent); background: rgb(var(--accent-rgb) / 0.1); font-weight: 600; }
+.btn.selected:hover:not(:disabled) { color: var(--accent); background: rgb(var(--accent-rgb) / 0.16); }
+.btn.ghost { color: var(--text-muted); }
+.btn.danger { color: var(--danger); }
+.btn.danger:hover:not(:disabled) { background: rgb(var(--danger-rgb) / 0.1); color: var(--danger); }
+.btn.icon-only { width: 36px; padding: 0; }
+
 .kbd-chip {
-  margin-left: 4px;
   padding: 2px 6px;
   border-radius: 5px;
   background: rgb(255 255 255 / 0.22);
   font: 700 10px var(--jedi-font-mono);
   letter-spacing: 0.04em;
 }
-.import-button { background: var(--bg); }
-.gallery-alert { margin-bottom: 18px; }
-.gallery { padding-bottom: 40px; }
+.kbd-hint { font: 400 10px var(--jedi-font-mono); color: var(--text-muted); }
 
-/* 工具条 */
-.gallery-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-height: 58px;
-  flex-wrap: wrap;
-  margin-top: 20px;
-  padding: 0 14px 0 16px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--bg);
-  box-shadow: 0 1px 2px rgb(var(--ink-rgb) / 0.04);
-  overflow: hidden;
-}
-.collection-summary { display: flex; align-items: center; gap: 10px; }
-.toolbar-icon { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 8px; background: rgb(var(--accent-rgb) / 0.1); color: var(--accent); }
-.summary-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.summary-text strong { font-size: 13px; font-weight: 600; line-height: 1.3; }
-.summary-text small { color: var(--text-muted); font: 10px var(--jedi-font-mono); }
-.toolbar-divider { width: 1px; height: 24px; background: var(--border); flex: none; }
-.filter-chips { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
-.filter-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-muted);
-  font: 400 11.5px var(--jedi-font-ui);
-  cursor: pointer;
-  transition: background var(--motion-fast), color var(--motion-fast);
-  white-space: nowrap;
-}
-.filter-chip .chip-count { font: 400 10px var(--jedi-font-mono); opacity: 0.72; }
-.filter-chip:hover { background: rgb(var(--ink-rgb) / 0.05); color: var(--text); }
-.filter-chip.active { background: rgb(var(--accent-rgb) / 0.12); color: var(--accent); font-weight: 600; }
-.filter-chip.active .chip-count { opacity: 0.9; }
-.gallery-controls { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-.density-control { display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 11.5px; white-space: nowrap; }
-.density-control input { width: 96px; accent-color: var(--accent); cursor: pointer; }
-.select-toggle {
+/* ---- 页头 ---- */
+.capture-head { padding-top: 8px; }
+.heading { min-width: 0; }
+h1 { font-size: 27px; font-weight: 600; letter-spacing: -0.6px; line-height: 1.3; }
+.heading small { display: block; margin-top: 6px; color: var(--text-muted); font-size: 13px; line-height: 1.6; }
+.head-actions { flex-shrink: 0; }
+.gallery-alert { margin: 0; }
+
+/* ---- 工具条：页签 + 搜索 / 缩略图 / 批选 ---- */
+.list-toolbar { gap: 12px; }
+.tabs { border-bottom: 1px solid var(--border); gap: 20px; }
+.tab {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 11px;
+  padding: 8px 2px;
   border: 0;
-  border-radius: 7px;
-  background: var(--accent);
-  color: var(--on-accent);
-  font: 600 11.5px var(--jedi-font-ui);
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: 500 13px var(--jedi-font-ui);
   cursor: pointer;
-  transition: background var(--motion-fast), color var(--motion-fast), box-shadow var(--motion-fast);
+  transition: color var(--motion-fast), border-color var(--motion-fast);
   white-space: nowrap;
 }
-.select-toggle:hover { background: var(--accent-hover); }
-.select-toggle.active { background: rgb(var(--ink-rgb) / 0.86); color: var(--text-inverse); }
+.tab:hover { color: var(--accent); background: transparent; }
+.tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tab.selected { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.tab-count { font: 400 10px var(--jedi-font-mono); opacity: 0.75; }
+.toolbar-controls { margin-left: auto; }
+.shot-search {
+  width: 160px;
+  min-width: 120px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12.5px;
+}
+.shot-search:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.density-control { display: inline-flex; align-items: center; gap: 7px; color: var(--text-muted); }
+.density-control input { width: 92px; margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
 
-/* 日期分组 */
-.date-heading { display: flex; align-items: center; gap: 9px; margin: 26px 2px 15px; }
-.date-mark { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-.date-heading h3 { font-size: 12px; font-weight: 600; }
-.date-heading > span:not(.date-mark) { color: var(--text-muted); font: 10px var(--jedi-font-mono); }
-.date-heading > div { height: 1px; flex: 1; background: var(--border); }
+/* ---- 批量选择条（设计稿 .quiet） ---- */
+.quiet {
+  background: var(--bg-elevated);
+  border-radius: 13px;
+  padding: 10px 16px;
+}
+.quiet-text { display: inline-flex; align-items: baseline; gap: 10px; font-size: 13px; font-weight: 600; }
+.quiet-text small { color: var(--text-muted); font: 400 11px var(--jedi-font-mono); }
 
-/* 卡片：相框卡纸 */
-.photo-columns { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(var(--thumbnail-size), 100%), 1fr)); gap: 18px 16px; }
+/* ---- 画廊（设计稿 .shotgrid） ---- */
+.gallery { min-height: 200px; }
+.shot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(var(--thumbnail-size, 280px), 100%), 1fr));
+  gap: 20px 16px;
+}
 .capture-card {
   position: relative;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  animation: photo-reveal var(--motion-enter) var(--ease-out) backwards;
+}
+.capture-card.selected .thumb-frame { outline: 3px solid var(--accent); outline-offset: 3px; }
+.capture-open {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.capture-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 14px; }
+.thumb-frame {
+  position: relative;
+  display: block;
+  aspect-ratio: 1.79;
   border: 1px solid var(--border);
-  border-radius: 13px;
-  background: var(--surface-raised);
+  border-radius: 12px;
+  background: var(--bg-elevated);
   overflow: hidden;
-  animation: photo-reveal var(--motion-enter) var(--ease-out) var(--card-delay) backwards;
-  transition: border-color var(--motion-fast), box-shadow var(--motion-normal), transform var(--motion-fast);
+  transition: outline-color var(--motion-fast), box-shadow var(--motion-fast);
 }
-.capture-card:hover { border-color: rgb(var(--accent-rgb) / 0.4); box-shadow: 0 6px 18px rgb(var(--ink-rgb) / 0.08); transform: translateY(-2px); }
-.capture-card.selected { border-color: var(--accent); box-shadow: 0 6px 18px rgb(var(--accent-rgb) / 0.14); }
-.capture-card.fresh { border-color: rgb(var(--accent-rgb) / 0.5); box-shadow: 0 6px 18px rgb(var(--accent-rgb) / 0.14); }
-.capture-card.developing .thumbnail img,
-.capture-card.developing .thumb-video {
-  animation: card-develop 420ms var(--ease-out) backwards;
-}
-.capture-card.developing::after {
+.capture-open:hover .thumb-frame { outline: 2px solid var(--accent); outline-offset: 2px; }
+.thumb-frame img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.capture-card.developing .thumb-frame img,
+.capture-card.developing .thumb-video { animation: card-develop 420ms var(--ease-out) backwards; }
+.capture-card.developing .thumb-frame::after {
   content: '';
   position: absolute;
   left: 0;
@@ -1034,45 +1260,26 @@ h1 { margin-top: 12px; font-size: clamp(26px, 2.6vw, 30px); font-weight: 700; le
   pointer-events: none;
   z-index: 2;
 }
-.capture-open { display: block; width: 100%; padding: 0; border: 0; border-radius: inherit; background: transparent; color: inherit; text-align: left; cursor: pointer; }
-.capture-open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.thumbnail { position: relative; aspect-ratio: 16 / 10; margin: 8px 8px 0; border-radius: 8px; overflow: hidden; background: linear-gradient(135deg, rgb(var(--ink-rgb) / 0.035), rgb(var(--ink-rgb) / 0.012)); }
-.paper-mat {
-  position: absolute;
-  inset: 10px;
-  display: grid;
-  place-items: center;
-  min-width: 0;
-  min-height: 0;
-  border-radius: 4px;
-  background: var(--surface-raised);
-  box-shadow: 0 2px 7px rgb(var(--ink-rgb) / 0.12);
-  overflow: hidden;
-  padding: 6px;
-}
-.paper-mat img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
-.thumb-broken { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; text-align: center; color: var(--text-muted); }
-.thumb-broken-text { font-size: 12px; line-height: 1.6; }
-.thumb-video { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--accent); }
+.thumb-video { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--accent); }
 .thumb-video span { font: 600 11px/1.4 var(--jedi-font-mono); letter-spacing: 1px; text-transform: uppercase; color: var(--text-muted); }
-.thumb-retry { position: absolute; top: 18px; right: 18px; cursor: pointer; padding: 5px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-raised); color: var(--text-muted); font-size: 11px; }
+.thumb-broken { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; text-align: center; color: var(--text-muted); }
+.thumb-broken-text { font-size: 11.5px; line-height: 1.6; }
+.thumb-retry { position: absolute; top: 8px; right: 8px; z-index: 3; cursor: pointer; padding: 5px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text-muted); font-size: 11px; }
 .thumb-retry:hover { border-color: var(--accent); color: var(--text); }
 .thumb-retry:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* 角标 */
+/* 角标：设计稿的深色小签 */
 .kind-badge {
   position: absolute;
-  left: 6px;
-  bottom: 6px;
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 6px;
-  border: 1px solid rgb(var(--ink-rgb) / 0.1);
-  border-radius: 5px;
-  background: rgb(var(--bg-rgb) / 0.94);
-  color: var(--text-muted);
-  font: 600 9.5px var(--jedi-font-ui);
+  bottom: 9px;
+  left: 9px;
+  z-index: 2;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgb(17 24 39 / 0.85);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.4;
   pointer-events: none;
 }
 .fresh-banner {
@@ -1080,6 +1287,7 @@ h1 { margin-top: 12px; font-size: clamp(26px, 2.6vw, 30px); font-weight: 700; le
   left: 0;
   top: 0;
   right: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -1092,11 +1300,15 @@ h1 { margin-top: 12px; font-size: clamp(26px, 2.6vw, 30px); font-weight: 700; le
 }
 .fresh-dot { width: 4px; height: 4px; border-radius: 999px; background: #fff; }
 
+.card-info { gap: 8px; padding: 0 2px; }
+.card-info b { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 600; }
+.card-info small { flex: none; color: var(--text-muted); font-size: 11px; font-weight: 400; }
+
 /* 删除 / 多选圆点 */
 .card-delete {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: 8px;
+  right: 8px;
   z-index: 3;
   display: grid;
   width: 24px;
@@ -1108,18 +1320,20 @@ h1 { margin-top: 12px; font-size: clamp(26px, 2.6vw, 30px); font-weight: 700; le
   color: var(--danger);
   cursor: pointer;
   box-shadow: 0 2px 6px rgb(var(--ink-rgb) / 0.12);
-  transition: background var(--motion-fast), border-color var(--motion-fast);
+  opacity: 0;
+  transition: background var(--motion-fast), border-color var(--motion-fast), opacity var(--motion-fast);
 }
+.capture-card:hover .card-delete, .card-delete:focus-visible { opacity: 1; }
 .card-delete:hover { background: rgb(var(--danger-rgb) / 0.1); border-color: rgb(var(--danger-rgb) / 0.5); }
 .card-delete:focus-visible { outline: 2px solid var(--danger); outline-offset: 2px; }
 .card-check {
   position: absolute;
-  left: 6px;
-  top: 26px;
+  left: 8px;
+  top: 8px;
   z-index: 3;
   display: grid;
-  width: 19px;
-  height: 19px;
+  width: 20px;
+  height: 20px;
   place-items: center;
   border: 1.5px solid rgb(var(--ink-rgb) / 0.3);
   border-radius: 999px;
@@ -1130,87 +1344,70 @@ h1 { margin-top: 12px; font-size: clamp(26px, 2.6vw, 30px); font-weight: 700; le
 }
 .card-check.checked { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 .card-check:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.selected-mark { position: absolute; inset: 0; border: 2px solid var(--accent); border-radius: 8px; background: rgb(var(--accent-rgb) / 0.12); pointer-events: none; }
-.capture-card.selected .thumbnail::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border: 2px solid var(--accent);
-  border-radius: 8px;
-  background: rgb(var(--accent-rgb) / 0.1);
-  pointer-events: none;
-  z-index: 1;
-}
 
-.card-info { padding: 9px 11px 11px; }
-.capture-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 500; }
-.card-meta { display: flex; justify-content: space-between; gap: 8px; margin-top: 3px; color: var(--text-muted); font: 9.5px var(--jedi-font-mono); }
+/* 空态与骨架 */
+.empty-filtered { display: grid; place-items: center; min-height: 200px; }
+.empty-filtered p { color: var(--text-muted); font-size: 13px; }
 .empty-state { min-height: 400px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
 .empty-frames { display: flex; align-items: center; height: 120px; margin-bottom: 30px; }
-.empty-frames span { display: grid; width: 94px; height: 110px; place-items: center; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface-raised); color: var(--accent); box-shadow: var(--shadow-md); }
-.empty-frames span:first-child { transform: rotate(-10deg) translateX(18px); background: var(--bg-elevated); }
-.empty-frames span:last-child { transform: rotate(10deg) translateX(-18px); background: var(--bg-elevated); }
-.empty-frames span:nth-child(2) { z-index: 1; }
+.empty-frames span { display: grid; width: 94px; height: 110px; place-items: center; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--bg-elevated); color: var(--accent); box-shadow: var(--shadow-md); }
+.empty-frames span:first-child { transform: rotate(-10deg) translateX(18px); background: var(--bg); }
+.empty-frames span:last-child { transform: rotate(10deg) translateX(-18px); background: var(--bg); }
+.empty-frames span:nth-child(2) { z-index: 1; background: var(--surface-raised); }
 .empty-state h3 { font-size: 17px; font-weight: 650; }
 .empty-state p { max-width: 400px; margin-top: 8px; color: var(--text-muted); font-size: 12px; line-height: 1.7; }
-.empty-state .v-btn { margin-top: 22px; }
-.gallery-skeleton { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 20px; padding-top: 32px; }
-.skeleton-frame { aspect-ratio: 16 / 11; border: 1px solid var(--border); border-radius: 13px; background: linear-gradient(105deg, var(--bg-elevated) 25%, rgb(var(--ink-rgb) / 0.05) 40%, var(--bg-elevated) 58%); background-size: 220% 100%; animation: gallery-pulse 1.6s ease-in-out infinite; }
+.empty-state .btn { margin-top: 22px; }
+.gallery-skeleton { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(var(--thumbnail-size, 280px), 100%), 1fr)); gap: 20px 16px; }
+.skeleton-frame { aspect-ratio: 1.79; border: 1px solid var(--border); border-radius: 12px; background: linear-gradient(105deg, var(--bg-elevated) 25%, rgb(var(--ink-rgb) / 0.05) 40%, var(--bg-elevated) 58%); background-size: 220% 100%; animation: gallery-pulse 1.6s ease-in-out infinite; }
 
-/* 多选操作条 */
-.select-bar {
+/* ---- 底部快捷入口（设计稿 .keyline） ---- */
+.keyline { border-top: 1px solid var(--border); padding-top: 14px; }
+
+/* ---- feedback 浮条（设计稿 .feedback） ---- */
+.feedback {
   position: fixed;
   left: 50%;
+  bottom: 24px;
   transform: translateX(-50%);
-  bottom: 22px;
-  z-index: 30;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  height: 44px;
-  padding: 0 8px 0 16px;
-  border-radius: 11px;
-  background: rgb(var(--ink-rgb) / 0.96);
-  box-shadow: 0 14px 34px rgb(var(--ink-rgb) / 0.28);
-}
-.sb-count { font-size: 12px; color: #fff; white-space: nowrap; }
-.sb-size { font: 400 10.5px var(--jedi-font-mono); color: rgb(255 255 255 / 0.6); }
-.sb-divider { width: 1px; height: 18px; background: rgb(255 255 255 / 0.2); }
-.sb-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 7px;
-  background: rgb(255 255 255 / 0.1);
-  color: #fff;
-  font: 400 11.5px var(--jedi-font-ui);
-  cursor: pointer;
-}
-.sb-btn:hover { background: rgb(255 255 255 / 0.16); }
-.sb-btn.sb-danger { background: rgb(var(--danger-rgb) / 0.2); color: #ff9aa5; font-weight: 600; }
-.sb-btn.sb-danger:hover { background: rgb(var(--danger-rgb) / 0.3); }
-.sb-btn:disabled { opacity: 0.55; cursor: default; }
-.sb-hint { padding-right: 4px; font: 400 9.5px var(--jedi-font-mono); color: rgb(255 255 255 / 0.45); }
-
-/* 存入提示 */
-.saved-toast {
-  position: fixed;
-  left: 50%;
-  transform: translateX(-50%);
-  bottom: 22px;
   z-index: 31;
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 40px;
-  padding: 0 12px 0 10px;
-  border-radius: 10px;
+  gap: 10px;
+  max-width: min(94vw, 560px);
+  padding: 4px 8px 4px 18px;
+  border-radius: 14px;
   background: rgb(var(--ink-rgb) / 0.96);
-  box-shadow: 0 10px 24px rgb(var(--ink-rgb) / 0.24);
+  color: var(--bg);
+  box-shadow: 0 5px 22px rgb(var(--ink-rgb) / 0.33);
 }
+.feedback-text { font-size: 12px; line-height: 1.6; }
+.feedback-dismiss {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.72;
+  cursor: pointer;
+}
+.saved-feedback { bottom: 74px; }
+.feedback-dismiss:hover { background: rgb(255 255 255 / 0.12); opacity: 1; }
+.feedback-dismiss:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.feedback-action {
+  flex: none;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #9cc2ff;
+  font: 600 11.5px var(--jedi-font-ui);
+  cursor: pointer;
+}
+.feedback-action:hover { background: rgb(255 255 255 / 0.08); }
+.feedback-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .st-check {
   display: grid;
   place-items: center;
@@ -1219,20 +1416,10 @@ h1 { margin-top: 12px; font-size: clamp(26px, 2.6vw, 30px); font-weight: 700; le
   border-radius: 999px;
   background: var(--accent);
   color: #fff;
+  flex: none;
 }
-.st-text { font-size: 11.5px; color: #fff; white-space: nowrap; }
-.st-action {
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: #9cc2ff;
-  font: 600 11.5px var(--jedi-font-ui);
-  cursor: pointer;
-  padding: 4px 6px;
-}
-.st-action:hover { background: rgb(255 255 255 / 0.08); }
 
-/* 快速预览 */
+/* ===== 快速预览（Mark / Beauty / Ocr / ShotAI 宿主） ===== */
 .quicklook {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -1246,34 +1433,22 @@ h1 { margin-top: 12px; font-size: clamp(26px, 2.6vw, 30px); font-weight: 700; le
   box-shadow: var(--shadow-dialog, 0 30px 90px rgb(var(--ink-rgb) / 0.42));
 }
 .ql-topbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 56px;
-  padding: 0 16px;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-height: 56px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--border);
   background: var(--bg);
   flex: none;
 }
-.ql-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-elevated);
-  color: var(--text-muted);
-  font: 400 11.5px var(--jedi-font-ui);
-  cursor: pointer;
-}
-.ql-back:hover { color: var(--text); border-color: var(--border-strong); }
-.ql-divider { width: 1px; height: 22px; background: var(--border); }
+.ql-divider { width: 1px; height: 24px; background: var(--border); flex: none; }
 .ql-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
-.ql-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 600; }
-.ql-title small { color: var(--text-muted); font: 9.5px var(--jedi-font-mono); }
-.ql-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.ql-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.ql-title small { color: var(--text-muted); font-size: 11px; }
+.ql-actions { gap: 6px; flex: none; }
+/* 查看模式切换：预览 / 标注 / 美化（标注与美化之间切换不丢标注） */
+.mode-switch { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-elevated); }
+.mode-btn { height: 30px; padding: 0 10px; font-size: 12px; }
 
 .ql-body { display: flex; min-height: 0; min-width: 0; }
 .ql-editor { flex: 1; min-width: 0; }
@@ -1283,7 +1458,7 @@ h1 { margin-top: 12px; font-size: clamp(26px, 2.6vw, 30px); font-weight: 700; le
   width: 56px;
   flex: none;
   border-right: 1px solid var(--border);
-  background: rgb(var(--ink-rgb) / 0.015);
+  background: var(--bg-elevated);
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -1311,8 +1486,8 @@ h1 { margin-top: 12px; font-size: clamp(26px, 2.6vw, 30px); font-weight: 700; le
 .rail-dot { width: 4px; height: 4px; border-radius: 999px; background: var(--border-strong); }
 .rail-day.active .rail-dot { background: var(--accent); }
 
-/* 画面与胶片条 */
-.ql-stage { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--surface-canvas); }
+/* 画面与胶片条（设计稿 .stage：soft 底 + 圆角舞台） */
+.ql-stage { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg-elevated); }
 .stage-canvas {
   flex: 1;
   min-height: 0;
@@ -1328,9 +1503,8 @@ h1 { margin-top: 12px; font-size: clamp(26px, 2.6vw, 30px); font-weight: 700; le
   width: fit-content;
   max-width: 100%;
   padding: 0;
-  border: 1px solid rgb(var(--ink-rgb) / 0.14);
-  border-radius: 8px;
-  background: #fff;
+  border-radius: 12px;
+  background: var(--surface-raised);
   box-shadow: 0 18px 44px rgb(var(--ink-rgb) / 0.16);
   overflow: hidden;
   line-height: 0;
@@ -1353,18 +1527,20 @@ h1 { margin-top: 12px; font-size: clamp(26px, 2.6vw, 30px); font-weight: 700; le
 .strip-keys { font: 400 9.5px var(--jedi-font-mono); color: var(--text-muted); white-space: nowrap; }
 .zoom-toggle { display: flex; gap: 4px; flex: none; }
 .zoom-chip {
-  height: 24px;
-  padding: 0 8px;
+  height: 26px;
+  padding: 0 9px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--bg);
   color: var(--text-muted);
-  font: 400 10px var(--jedi-font-ui);
+  font: 500 10.5px var(--jedi-font-ui);
   cursor: pointer;
   white-space: nowrap;
 }
+.zoom-chip:hover:not(:disabled) { color: var(--accent); }
 .zoom-chip.active { border-color: rgb(var(--accent-rgb) / 0.5); background: rgb(var(--accent-rgb) / 0.1); color: var(--accent); }
 .zoom-chip:disabled { opacity: 0.5; cursor: default; }
+.zoom-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .strip-thumbs { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; overflow-x: auto; padding: 4px 0; }
 .strip-thumb {
   position: relative;
@@ -1372,8 +1548,8 @@ h1 { margin-top: 12px; font-size: clamp(26px, 2.6vw, 30px); font-weight: 700; le
   height: 58px;
   flex: none;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  background: rgb(var(--ink-rgb) / 0.015);
+  border-radius: 8px;
+  background: var(--bg-elevated);
   overflow: hidden;
   cursor: pointer;
   padding: 0;
@@ -1381,6 +1557,7 @@ h1 { margin-top: 12px; font-size: clamp(26px, 2.6vw, 30px); font-weight: 700; le
 .strip-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .strip-thumb:hover { border-color: var(--border-strong); }
 .strip-thumb.current { border-color: var(--accent); box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 0.18); }
+.strip-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .strip-underline { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent); }
 .strip-count { font: 400 9.5px var(--jedi-font-mono); color: var(--text-muted); white-space: nowrap; }
 
@@ -1406,13 +1583,20 @@ h1 { margin-top: 12px; font-size: clamp(26px, 2.6vw, 30px); font-weight: 700; le
 @keyframes card-sweep { from { transform: translateY(-38px); } to { transform: translateY(0); } }
 @keyframes gallery-pulse { from { background-position: 100% 0; } to { background-position: -120% 0; } }
 
-@container (max-width: 760px) {
-  .screenshot-body { padding: 24px 18px 40px; }
-  .capture-header { align-items: flex-start; flex-direction: column; }
-  .capture-actions { width: 100%; }
-  .capture-button, .import-button { width: 100%; }
-  .density-control span, .density-control > .v-icon, .toolbar-divider { display: none; }
-  .filter-chips { overflow-x: auto; }
+@media (max-width: 1040px) {
+  .toolbar-controls { margin-left: 0; }
+}
+@media (max-width: 720px) {
+  .studio { padding: 6px 16px 84px; gap: 14px; }
+  h1 { font-size: 23px; }
+  .capture-head, .list-toolbar { flex-direction: column; align-items: stretch; }
+  .head-actions .btn, .toolbar-controls .btn { flex: 1 1 auto; }
+  .tabs { gap: 14px; overflow-x: auto; }
+  .shot-grid, .gallery-skeleton { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .card-info b { font-size: 12px; }
+}
+@media (max-width: 560px) {
+  .shot-grid, .gallery-skeleton { grid-template-columns: 1fr; }
 }
 @media (max-width: 880px) {
   .quicklook { width: 98vw; height: 96vh; }
@@ -1425,7 +1609,8 @@ h1 { margin-top: 12px; font-size: clamp(26px, 2.6vw, 30px); font-weight: 700; le
 }
 @media (prefers-reduced-motion: reduce) {
   .capture-card, .skeleton-frame { animation: none; }
-  .capture-card.developing .thumbnail img { animation: none; }
-  .capture-card.developing::after { display: none; }
+  .capture-card.developing .thumb-frame img { animation: none; }
+  .capture-card.developing .thumb-frame::after { display: none; }
+  .btn:active:not(:disabled) { transform: none; }
 }
 </style>

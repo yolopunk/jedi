@@ -180,9 +180,9 @@
 /* 消息列表 */
 .messages-list {
   width: 100%;
-  max-width: min(1120px, 100%);
+  max-width: min(860px, 100%);
   margin: 0 auto;
-  padding: 32px clamp(18px, 4vw, 54px) 48px;
+  padding: 20px clamp(18px, 4vw, 54px) 48px;
   box-sizing: border-box;
 }
 
@@ -297,10 +297,11 @@
   border-top-left-radius: 4px;
 }
 
+/* 画板 02：用户气泡 = 软底 + 圆角 18/18/4/18，朝向头像的小角收在右上 */
 .user-message .message-body {
-  border-color: rgb(var(--accent-2-rgb) / 0.22);
-  background: rgb(var(--accent-rgb) / 0.075);
-  border-top-right-radius: 4px;
+  border-color: var(--border);
+  background: var(--bg-elevated);
+  border-radius: 18px 18px 4px 18px;
 }
 
 .message-actions {
@@ -636,7 +637,19 @@
   transition: all 0.15s ease;
 }
 
-.menu-btn:hover {
+.session-delete-error {
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.menu-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.menu-btn:not(:disabled):hover {
   background:rgb(var(--ink-rgb) / 0.05);
   color: var(--text-muted);
 }
@@ -1093,6 +1106,15 @@
   transition: background var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast);
 }
 
+@media (max-height: 820px) {
+  .chat-empty { padding-block: 12px; gap: 6px; }
+  .chat-empty .empty-mark { width: 48px; height: 48px; }
+  .chat-empty .empty-title { margin: 0; font-size: 26px; }
+  .chat-empty .agent-context-card { margin-top: 4px; padding-block: 9px; }
+  .chat-empty .empty-examples { margin-top: 6px; gap: 6px; }
+  .chat-empty .example-chip { padding-block: 8px; }
+}
+
 .chat-empty .example-chip:hover {
   background: rgb(var(--accent-rgb) / .055);
   border-color: rgb(var(--accent-rgb) / .28);
@@ -1107,11 +1129,31 @@
 /* The composer stays in normal flow, including on short desktop windows. */
 .header-divider { width: 1px; height: 18px; background: var(--border); margin: 0 4px; }
 .workers-btn.active { color: var(--accent); background: rgb(var(--accent-rgb) / .08); }
-.send-btn { grid-column: 4; grid-row: 2; border-radius: 10px; }
+/* 画板 02：发送/停止为圆形主按钮 */
+.send-btn { grid-column: 4; grid-row: 2; border-radius: 50%; }
 .send-btn.disabled { background: var(--bg-elevated-2); color: var(--text-subtle); opacity: 1; }
 .model-dropdown-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-hint { margin: 9px 0 0; text-align: center; font-size: 11px; color: var(--text-subtle); }
 .chat-input:focus-visible { outline: none; }
+
+/* compose=1 校验说明：保留草稿并解释（不静默丢弃，也不污染会话历史） */
+.compose-notice {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin: 0 4px 8px;
+  padding: 9px 12px;
+  border: 1px solid rgb(var(--warning-rgb) / 0.28);
+  border-radius: 10px;
+  background: rgb(var(--warning-rgb) / 0.06);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.compose-notice > .v-icon { flex-shrink: 0; color: var(--warning); margin-top: 2px; }
+.compose-notice > span { min-width: 0; overflow-wrap: anywhere; }
+
 .workers-btn:focus-visible, .provider-display:focus-visible, .toolbar-btn:focus-visible, .send-btn:focus-visible, .example-chip:focus-visible, .configure-provider-btn:focus-visible, .action-btn:focus-visible, .menu-btn:focus-visible, .new-session-btn:focus-visible, .toggle-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .toggle-btn, .new-session-btn { color: var(--text-muted); background: transparent; border-color: var(--border); border-radius: 7px; }
 .session-title { font-size: 13px; }

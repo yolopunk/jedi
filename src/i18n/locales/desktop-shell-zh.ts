@@ -1,0 +1,60 @@
+// desktop-shell 命名空间的中文文案。
+// 与 desktop-shell-en.ts 保持同键；由架构师注册为 `desktop.shell`。
+export default {
+  // 品牌名，各语言保持原样。
+  brand: 'Jedi',
+  header: {
+    language: '切换语言',
+    expandNav: '展开导航',
+  },
+  nav: {
+    sidebar: '导航',
+    newChat: '新对话',
+    search: '搜索',
+    automation: '自动化',
+    appsGroup: '应用',
+    manage: '管理应用',
+    allApps: '全部应用',
+    collapse: '收起导航',
+    expandApps: '展开或折叠应用',
+  },
+  sections: {
+    projects: '项目对话',
+    personal: '个人对话',
+    settings: '设置',
+  },
+  recent: {
+    running: '运行中',
+    pending: '待确认',
+    empty: '未命名对话',
+  },
+  apps: {
+    title: '全部应用',
+    subtitle: '固定常用应用，随时从侧栏打开。',
+    manage: '管理侧栏',
+    pin: '固定',
+    pinned: '已固定',
+    unpin: '取消固定',
+    capture: '截图与录屏',
+    captureDesc: '截取、标注与美化',
+    hosts: 'Hosts',
+    hostsDesc: '本地映射与远程订阅',
+    wallpapers: '壁纸',
+    wallpapersDesc: '知识图库与桌面布局',
+    podcast: '播客',
+    podcastDesc: '订阅、播放与回听',
+    assistant: '助手能力',
+    connections: '管理连接',
+    tools: '工具与技能',
+    toolsDesc: '通过对话使用工具，管理技能和快捷操作。',
+  },
+  pins: {
+    title: '管理侧栏',
+    subtitle: '拖动应用排序，也可以使用上下箭头。取消固定后仍可从全部应用打开。',
+    done: '完成',
+    moveUp: '向上移动',
+    moveDown: '向下移动',
+    restore: '恢复默认顺序',
+    collapseApps: '折叠应用分组',
+  },
+}

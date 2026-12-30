@@ -17,10 +17,21 @@ use tauri::{
   AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Position, Size, WebviewUrl,
 };
 
+mod capture_binding;
+pub(crate) mod gallery;
+pub use gallery::ScreenshotItem;
+pub(crate) mod capture_target;
+use capture_target::CaptureTarget;
 #[cfg(target_os = "windows")]
 mod record_frame;
+#[cfg(all(test, any(windows, target_os = "linux"), feature = "custom-protocol"))]
+mod styled_export;
+mod toolbar_position;
+#[cfg(all(test, target_os = "linux", feature = "custom-protocol"))]
+mod toolbar_recovery;
+mod toolbar_window;
 mod window_targets;
-use window_targets::WindowRect;
+use capture_target::WindowRect;
 
 pub const OVERLAY_LABEL_PREFIX: &str = "screenshot-overlay-";
 pub const TOOLBAR_LABEL: &str = "screenshot-toolbar";
@@ -31,6 +42,7 @@ pub const FRAME_CACHE_DIR_NAME: &str = "screenshot-frames";
 pub const DEFAULT_CAPTURE_HOTKEY: &str = "F1";
 
 /// 一轮截图会话：所有显示器的冻结帧与对应覆盖窗口。
+#[derive(Clone)]
 pub struct CaptureSession {
   monitors: Vec<MonitorFrame>,
   cursor: Option<(f64, f64)>,
@@ -39,6 +51,7 @@ pub struct CaptureSession {
 
 #[derive(Clone)]
 pub struct MonitorFrame {
+  monitor_id: u32,
   /// 显示器序号，与覆盖窗口 label 后缀一致
   index: usize,
   /// 覆盖窗口 label：`screenshot-overlay-<index>`
@@ -54,6 +67,9 @@ pub struct MonitorFrame {
   height: u32,
   /// 显示器缩放比，用于桌面上的贴图边距。
   scale: f32,
+  /// 窗口系统中每 CSS 像素对应的定位单位。Linux 上 WebKitGTK 还会把字体 DPI 折进
+  /// devicePixelRatio，与 GTK 的整数缩放不同；固定 CSS 尺寸的控制条按它换算。
+  web_scale: f64,
   window_targets: Vec<WindowRect>,
 }
 
@@ -121,23 +137,10 @@ pub struct ScreenshotOutcome {
   pub warnings: Vec<String>,
 }
 
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct ScreenshotItem {
-  pub name: String,
-  pub path: String,
-  pub size: u64,
-  /// 修改时间（Unix 毫秒）
-  pub modified_ms: i64,
-  /// 条目类型：image | video
-  pub kind: String,
-}
-
 /// 一轮滚动截长图会话：固定选区 + 随滚动自动捕获，增量拼接成单张长图。
 pub struct ScrollSession {
   monitor_index: usize,
-  /// 显示器物理原点：捕获时按原点匹配显示器（多屏枚举顺序不稳定，不能按下标）
-  monitor_origin: (i32, i32),
+  target: CaptureTarget,
   /// 选区在显示器帧内的物理像素坐标
   x: u32,
   y: u32,
@@ -178,7 +181,7 @@ pub struct ScreenshotState {
   pub(crate) capture_output: tokio::sync::Mutex<()>,
   pub(crate) scroll: Mutex<Option<ScrollSession>>,
   /// 当前生效的截图全局快捷键（accelerator 字符串）
-  pub(crate) hotkey: Mutex<String>,
+  hotkey: capture_binding::CaptureBinding,
   /// 贴图窗口待领取的图片路径：窗口 label -> 图片绝对路径
   pub(crate) pin_paths: Mutex<HashMap<String, String>>,
 }
@@ -193,20 +196,28 @@ impl Default for ScreenshotState {
       scroll: Mutex::new(None),
       // 空串 = 尚未注册任何快捷键；启动时会注册默认值。
       // 这里若填默认值，register_capture_hotkey 的「同值跳过」会让启动注册被跳过。
-      hotkey: Mutex::new(String::new()),
+      hotkey: capture_binding::CaptureBinding::default(),
       pin_paths: Mutex::new(HashMap::new()),
     }
   }
 }
 
 pub fn screenshots_dir(app: &AppHandle) -> Result<PathBuf, String> {
-  let dir = app
-    .path()
-    .picture_dir()
-    .map_err(|e| e.to_string())?
-    .join("jedi");
+  let dir = gallery_dir(app)?;
   fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
   Ok(dir)
+}
+
+pub(super) fn gallery_dir(app: &AppHandle) -> Result<PathBuf, String> {
+  #[cfg(all(test, windows, feature = "custom-protocol"))]
+  if let Some(profile) = app.try_state::<styled_export::PrivateGallery>() {
+    return Ok(profile.0.clone());
+  }
+  app
+    .path()
+    .picture_dir()
+    .map(|dir| dir.join("jedi"))
+    .map_err(|e| e.to_string())
 }
 
 fn frame_cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -604,6 +615,20 @@ fn teardown(app: &AppHandle, session: CaptureSession) {
 }
 
 /// 捕获全部显示器并弹出覆盖窗口。命令、托盘与全局快捷键共用此入口。
+/// Font DPI relative to 96, read on the GTK thread. Unset or unreadable means 1.
+#[cfg(target_os = "linux")]
+async fn font_scale(app: &AppHandle) -> f64 {
+  let (tx, rx) = tokio::sync::oneshot::channel();
+  let scheduled = app.run_on_main_thread(move || {
+    let dpi = gtk::gdk::Screen::default().map_or(0., |screen| screen.resolution());
+    let _ = tx.send(if dpi > 0. { dpi / 96. } else { 1. });
+  });
+  if scheduled.is_err() {
+    return 1.;
+  }
+  rx.await.unwrap_or(1.)
+}
+
 pub async fn begin_capture(app: AppHandle) -> Result<Vec<MonitorFrameInfo>, String> {
   dismiss_preview(&app);
   let state = app.state::<ScreenshotState>();
@@ -611,7 +636,9 @@ pub async fn begin_capture(app: AppHandle) -> Result<Vec<MonitorFrameInfo>, Stri
     .capture_operation
     .try_lock()
     .map_err(|_| "截图操作进行中")?;
-  if let Some(session) = state.session.lock().unwrap().as_ref() {
+  // show_toolbar reads the session again. Release the guard before any window calls.
+  let snapshot = state.session.lock().unwrap().clone();
+  if let Some(session) = snapshot {
     let infos: Vec<MonitorFrameInfo> = session
       .monitors
       .iter()
@@ -619,8 +646,8 @@ pub async fn begin_capture(app: AppHandle) -> Result<Vec<MonitorFrameInfo>, Stri
       .collect();
     // 录屏进行中：快捷键不是无响应，而是找回悬浮控制条
     // （悬浮条被 Alt+F4 等关掉后也能救回，Esc 即可停止录制）。
-    if let Some((monitor, region)) = crate::api::screenshot_record::active_record_geometry(&app) {
-      show_toolbar(&app, monitor, region);
+    if let Some((monitor, region)) = crate::api::screenshot_record::recover_record_geometry(&app) {
+      show_toolbar(&app, monitor, region, true);
       return Ok(infos);
     }
     // 保留已经打开的选区或长截图，防止重复按下快捷键丢失编辑。
@@ -671,6 +698,7 @@ pub async fn begin_capture(app: AppHandle) -> Result<Vec<MonitorFrameInfo>, Stri
         let frame_path = frame_file.to_path_buf();
         image.save(&frame_path).map_err(|e| e.to_string())?;
         frames.push(MonitorFrame {
+          monitor_id: monitor.id().map_err(|e| e.to_string())?,
           index,
           label: format!("{}{}", OVERLAY_LABEL_PREFIX, index),
           frame_path,
@@ -679,6 +707,7 @@ pub async fn begin_capture(app: AppHandle) -> Result<Vec<MonitorFrameInfo>, Stri
           width: image.width(),
           height: image.height(),
           scale,
+          web_scale: f64::from(scale),
           window_targets: window_targets
             .iter()
             .filter_map(|target| target.on_monitor(bounds))
@@ -690,6 +719,27 @@ pub async fn begin_capture(app: AppHandle) -> Result<Vec<MonitorFrameInfo>, Stri
     .await
     .map_err(|e| format!("捕获任务异常: {}", e))??;
 
+  // On X11 the capture backend can report 1x while GTK maps logical windows
+  // at 2x. Use the window system's scale for both overlay and toolbar geometry.
+  #[cfg(target_os = "linux")]
+  let frames = {
+    let mut frames = frames;
+    for frame in &mut frames {
+      let b = frame.bounds;
+      let x = f64::from(b.x) + f64::from(b.width) / 2.;
+      let y = f64::from(b.y) + f64::from(b.height) / 2.;
+      if let Ok(Some(monitor)) = app.monitor_from_point(x, y) {
+        frame.scale = monitor.scale_factor().max(1.) as f32;
+      }
+    }
+    // WebKitGTK multiplies the font DPI into devicePixelRatio, so a 1x GTK window
+    // with 1.5x fonts shows the page at 2/3 of its CSS size.
+    let fonts = font_scale(&app).await;
+    for frame in &mut frames {
+      frame.web_scale = f64::from(frame.scale) * fonts;
+    }
+    frames
+  };
   let cursor = desktop_cursor(&app);
   let focus_index = frames
     .iter()
@@ -707,7 +757,7 @@ pub async fn begin_capture(app: AppHandle) -> Result<Vec<MonitorFrameInfo>, Stri
     .collect();
   let overlays: Vec<_> = frames
     .iter()
-    .map(|frame| (frame.label.clone(), frame.bounds))
+    .map(|frame| (frame.label.clone(), frame.bounds, frame.scale))
     .collect();
 
   *state.session.lock().unwrap() = Some(CaptureSession {
@@ -721,7 +771,7 @@ pub async fn begin_capture(app: AppHandle) -> Result<Vec<MonitorFrameInfo>, Stri
   let (tx, rx) = tokio::sync::oneshot::channel();
   let scheduled = app.run_on_main_thread(move || {
     let mut built = 0;
-    for (index, (label, bounds)) in overlays.into_iter().enumerate() {
+    for (index, (label, bounds, _scale)) in overlays.into_iter().enumerate() {
       if app_for_windows
         .state::<ScreenshotState>()
         .session
@@ -752,6 +802,16 @@ pub async fn begin_capture(app: AppHandle) -> Result<Vec<MonitorFrameInfo>, Stri
       // 长截图及非 Windows 录屏需要在切换为点击穿透后显示实时桌面。
       .transparent(true)
       .focused(index == focus_index);
+      // GTK may retain the default WebKit size when resizing an unmapped fixed window.
+      #[cfg(target_os = "linux")]
+      let builder = {
+        let width = f64::from(bounds.width) / f64::from(_scale);
+        let height = f64::from(bounds.height) / f64::from(_scale);
+        builder
+          .inner_size(width, height)
+          .min_inner_size(width, height)
+          .max_inner_size(width, height)
+      };
       match builder.build() {
         Ok(window) => {
           if app_for_windows
@@ -782,6 +842,18 @@ pub async fn begin_capture(app: AppHandle) -> Result<Vec<MonitorFrameInfo>, Stri
           );
           let _ = window.set_position(position);
           let _ = window.set_size(size);
+          #[cfg(target_os = "linux")]
+          if std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("x11") {
+            // Keep the frozen frame at the monitor origin from the first pointer
+            // event. Repositioning after mapping can shift an in-progress drag.
+            use gtk::prelude::WidgetExt;
+            if let Ok(widget) = window.gtk_window() {
+              widget.realize();
+              if let Some(surface) = widget.window() {
+                surface.set_override_redirect(true);
+              }
+            }
+          }
           built += 1;
         }
         Err(e) => eprintln!("failed to create overlay window {}: {}", label, e),
@@ -871,18 +943,17 @@ fn cancel_capture(app: &AppHandle) {
 // ---- 滚动截长图 / 录屏共用基础设施 ----
 
 /// 读取显示器的桌面原点和冻结帧像素尺寸；macOS 的桌面坐标使用点。
-pub(crate) fn session_monitor_geometry(
+pub(crate) fn session_target(
   state: &ScreenshotState,
   monitor_index: usize,
-) -> Result<(i32, i32, u32, u32), String> {
+) -> Result<CaptureTarget, String> {
   let guard = state.session.lock().unwrap();
   let monitor = session_monitor(&guard, monitor_index)?;
-  Ok((
-    monitor.bounds.x,
-    monitor.bounds.y,
-    monitor.width,
-    monitor.height,
-  ))
+  Ok(CaptureTarget {
+    id: monitor.monitor_id,
+    bounds: monitor.bounds,
+    pixels: (monitor.width, monitor.height),
+  })
 }
 
 fn session_monitor(
@@ -898,50 +969,27 @@ fn session_monitor(
     .ok_or_else(|| format!("显示器 {} 不在本轮捕获中", monitor_index))
 }
 
-/// 实时捕获固定区域：按显示器物理原点匹配显示器（多屏枚举顺序不稳定，
-/// 按下标取会裁错屏），原点找不到时退回序号。
-pub(crate) fn capture_live_region_at(
-  monitor_index: usize,
-  origin: (i32, i32),
+fn capture_live_region_at(
+  target: CaptureTarget,
   x: u32,
   y: u32,
   width: u32,
   height: u32,
 ) -> Result<RgbaImage, String> {
-  let monitors = xcap::Monitor::all().map_err(|e| format!("枚举显示器失败: {}", e))?;
-  let monitor = monitors
-    .iter()
-    .find(|m| match (m.x(), m.y()) {
-      (Ok(mx), Ok(my)) => (mx, my) == origin,
-      _ => false,
-    })
-    .or_else(|| monitors.get(monitor_index))
-    .ok_or_else(|| format!("显示器 {} 不存在", monitor_index))?;
-  let frame = monitor
-    .capture_image()
-    .map_err(|e| format!("捕获显示器失败: {}", e))?;
-  let (cx, cy, cw, ch) = clamp_crop_rect(
-    frame.width(),
-    frame.height(),
-    x as i32,
-    y as i32,
-    width,
-    height,
-  );
-  Ok(image::imageops::crop_imm(&frame, cx, cy, cw, ch).to_image())
+  target.capture(&target.resolve()?, x, y, width, height)
 }
 
 /// Windows：把窗口从系统捕获中排除（WDA_EXCLUDEFROMCAPTURE），
 /// 录屏/截长图时覆盖窗口与悬浮条不会入镜。其余平台无对应 API，保持可见。
 #[cfg(target_os = "windows")]
 pub(crate) fn exclude_from_capture(window: &tauri::WebviewWindow<tauri::Wry>) {
-  use windows_sys::Win32::UI::WindowsAndMessaging::{
-    SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE,
-  };
-  if let Ok(hwnd) = window.hwnd() {
-    unsafe {
-      SetWindowDisplayAffinity(hwnd.0 as _, WDA_EXCLUDEFROMCAPTURE);
+  match window.hwnd() {
+    Ok(hwnd) => {
+      if let Err(error) = capture_target::exclude_window(hwnd.0 as _) {
+        log::warn!("无法从捕获画面中排除窗口 {}: {error}", window.label());
+      }
     }
+    Err(error) => log::warn!("读取捕获窗口句柄失败: {error}"),
   }
 }
 #[cfg(not(target_os = "windows"))]
@@ -984,11 +1032,49 @@ pub(crate) fn close_toolbar(app: &AppHandle) {
   }
 }
 
-/// 在选区下方（放不下则上方）弹出悬浮控制条窗口。
+fn toolbar_layout(
+  frame: &MonitorFrame,
+  region: (u32, u32, u32, u32),
+  recording: bool,
+) -> (f64, f64, f64, bool) {
+  let bounds = frame.bounds;
+  let (mw, mh) = (f64::from(bounds.width), f64::from(bounds.height));
+  let (rx, ry, rw, rh) = region;
+  let sx = mw / f64::from(frame.width);
+  let sy = mh / f64::from(frame.height);
+  #[cfg(target_os = "macos")]
+  let scale = 1.0;
+  #[cfg(not(target_os = "macos"))]
+  let scale = frame.web_scale;
+  toolbar_position::layout(
+    (mw, mh),
+    (
+      f64::from(rx) * sx,
+      f64::from(ry) * sy,
+      f64::from(rw) * sx,
+      f64::from(rh) * sy,
+    ),
+    scale,
+    recording && !cfg!(windows),
+  )
+}
+
+pub(crate) fn recording_toolbar_overlaps(
+  state: &ScreenshotState,
+  monitor_index: usize,
+  region: (u32, u32, u32, u32),
+) -> Result<bool, String> {
+  let guard = state.session.lock().unwrap();
+  let frame = session_monitor(&guard, monitor_index)?;
+  Ok(toolbar_layout(frame, region, true).3)
+}
+
+/// 优先在选区下方、上方或两侧的空白区域显示控制条。
 pub(crate) fn show_toolbar(
   app: &AppHandle,
   monitor: (i32, i32, u32, u32),
   region: (u32, u32, u32, u32),
+  recording: bool,
 ) {
   let state = app.state::<ScreenshotState>();
   let frame = {
@@ -1004,28 +1090,11 @@ pub(crate) fn show_toolbar(
     frame.clone()
   };
   let bounds = frame.bounds;
+  // Logical units per CSS pixel of the toolbar page.
+  let css_ratio = frame.web_scale / f64::from(frame.scale);
   let (mx, my) = (f64::from(bounds.x), f64::from(bounds.y));
-  let (mw, mh) = (f64::from(bounds.width), f64::from(bounds.height));
-  let (rx, ry, rw, rh) = region;
-  let sx = mw / f64::from(frame.width);
-  let sy = mh / f64::from(frame.height);
-  #[cfg(target_os = "macos")]
-  let scale = 1.0;
-  #[cfg(not(target_os = "macos"))]
-  let scale = f64::from(frame.scale);
-  let toolbar_w = 480.0 * scale;
-  let toolbar_h = 64.0 * scale;
-  let margin = 12.0 * scale;
-  let region_top = my + f64::from(ry) * sy;
-  let region_bottom = region_top + f64::from(rh) * sy;
-  let below_y = region_bottom + margin;
-  let py = if below_y + toolbar_h <= my + mh {
-    below_y
-  } else {
-    (region_top - margin - toolbar_h).max(my)
-  };
-  let px = (mx + (f64::from(rx) + f64::from(rw) / 2.0) * sx - toolbar_w / 2.0)
-    .clamp(mx, (mx + mw - toolbar_w).max(mx));
+  let (dx, dy, toolbar_width, _) = toolbar_layout(&frame, region, recording);
+  let (px, py) = (mx + dx, my + dy);
   #[cfg(target_os = "macos")]
   let position = Position::Logical(tauri::LogicalPosition::new(px, py));
   #[cfg(not(target_os = "macos"))]
@@ -1048,38 +1117,36 @@ pub(crate) fn show_toolbar(
     if !current {
       return;
     }
+    // X11 上主动聚焦的录屏条隐藏后可能让键盘焦点变成 None，导致找回键失效。
+    // 滚动截图仍需窗口焦点响应 Space / Enter。
+    let focus = !recording || !cfg!(target_os = "linux");
     // 上一轮残留的悬浮条：复用窗口，通知其按新会话重新初始化并复位
     if let Some(existing) = app_for_window.get_webview_window(TOOLBAR_LABEL) {
       let _ = existing.set_position(position);
       exclude_from_capture(&existing);
+      #[cfg(target_os = "linux")]
+      let _ = toolbar_window::show_at(&existing, position);
+      #[cfg(not(target_os = "linux"))]
       let _ = existing.show();
-      let _ = existing.set_focus();
+      if focus {
+        let _ = existing.set_focus();
+      }
       let _ = app_for_window.emit_to(TOOLBAR_LABEL, "toolbar-reactivate", ());
       return;
     }
-    let builder = WebviewWindowBuilder::new(
-      &app_for_window,
-      TOOLBAR_LABEL,
-      WebviewUrl::App("screenshot-toolbar".into()),
-    )
-    .title("Jedi Capture")
-    .visible(false)
-    .decorations(false)
-    .resizable(false)
-    .minimizable(false)
-    .maximizable(false)
-    .skip_taskbar(true)
-    .always_on_top(true)
-    .shadow(false)
-    .transparent(true)
-    .focused(true)
-    .inner_size(480.0, 64.0);
+    let builder = toolbar_window::builder(&app_for_window, TOOLBAR_LABEL, toolbar_width, css_ratio)
+      .focused(focus);
     match builder.build() {
       Ok(window) => {
         let _ = window.set_position(position);
         exclude_from_capture(&window);
+        #[cfg(target_os = "linux")]
+        let _ = toolbar_window::show_at(&window, position);
+        #[cfg(not(target_os = "linux"))]
         let _ = window.show();
-        let _ = window.set_focus();
+        if focus {
+          let _ = window.set_focus();
+        }
       }
       // 建窗失败必须留痕：悬浮条不弹出意味着这轮录屏/长截图没有任何停止入口。
       Err(e) => eprintln!("failed to build screenshot toolbar: {}", e),
@@ -1094,34 +1161,14 @@ pub(crate) fn show_toolbar(
 
 // ---- 截图全局快捷键（可配置，默认 F1）----
 
-/// 注册（或换绑）截图全局快捷键，旧的会先注销。
+/// 新键注册成功后才释放原绑定。
 pub(crate) fn register_capture_hotkey(app: &AppHandle, accelerator: &str) -> Result<(), String> {
   #[cfg(desktop)]
   {
-    use tauri_plugin_global_shortcut::GlobalShortcutExt;
-    let accelerator = accelerator.trim();
-    if accelerator.is_empty() {
-      return Err("快捷键不能为空".to_string());
-    }
-    let shortcut = accelerator
-      .parse::<tauri_plugin_global_shortcut::Shortcut>()
-      .map_err(|e| format!("快捷键格式无效：{}", e))?;
-
-    let state = app.state::<ScreenshotState>();
-    let previous = state.hotkey.lock().unwrap().clone();
-    if previous == accelerator {
-      return Ok(());
-    }
-    // 先注册新键，成功后再注销旧键：新键被占用时旧键仍可用，不会两头落空
     app
-      .global_shortcut()
-      .register(shortcut)
-      .map_err(|e| format!("注册快捷键失败：{}", e))?;
-    if let Ok(old) = previous.parse::<tauri_plugin_global_shortcut::Shortcut>() {
-      let _ = app.global_shortcut().unregister(old);
-    }
-    *state.hotkey.lock().unwrap() = accelerator.to_string();
-    Ok(())
+      .state::<ScreenshotState>()
+      .hotkey
+      .replace(app, accelerator)
   }
   #[cfg(not(desktop))]
   {
@@ -1132,12 +1179,7 @@ pub(crate) fn register_capture_hotkey(app: &AppHandle, accelerator: &str) -> Res
 
 /// 当前生效的截图快捷键（accelerator 字符串）
 pub(crate) fn current_capture_hotkey(app: &AppHandle) -> String {
-  app
-    .state::<ScreenshotState>()
-    .hotkey
-    .lock()
-    .unwrap()
-    .clone()
+  app.state::<ScreenshotState>().hotkey.current()
 }
 
 /// 判断某个全局快捷键事件是否属于当前截图快捷键。
@@ -1155,6 +1197,14 @@ pub(crate) fn is_capture_hotkey(
 
 #[tauri::command]
 pub fn set_capture_hotkey(app: AppHandle, accelerator: String) -> Result<(), String> {
+  let state = app.state::<ScreenshotState>();
+  let _operation = state
+    .capture_operation
+    .try_lock()
+    .map_err(|_| "截图操作进行中")?;
+  if crate::api::screenshot_record::requires_recovery_key(&app) {
+    return Err("请先结束录制或找回录制控制条".into());
+  }
   register_capture_hotkey(&app, &accelerator)
 }
 
@@ -1166,13 +1216,13 @@ pub fn get_capture_hotkey(app: AppHandle) -> String {
 /// 滚动/录制模式：保留选区所在覆盖窗（点击穿透 + 排除捕获），隐藏其余显示器覆盖窗。
 /// 用户能看到真实画面、能用鼠标滚动/操作底下的应用，覆盖窗只画一个选区边框。
 /// 同时把贴图窗口临时排除出捕获，防止贴图入镜污染帧（会话结束还原）。
-pub(crate) fn keep_selection_overlay(app: &AppHandle, monitor_index: usize) {
-  let keep_label = format!("{}{}", OVERLAY_LABEL_PREFIX, monitor_index);
+pub(crate) fn keep_selection_overlay(app: &AppHandle, monitor_index: Option<usize>) {
+  let keep_label = monitor_index.map(|index| format!("{OVERLAY_LABEL_PREFIX}{index}"));
   for window in app.webview_windows().values() {
     if !window.label().starts_with(OVERLAY_LABEL_PREFIX) {
       continue;
     }
-    if window.label() == keep_label {
+    if Some(window.label()) == keep_label.as_deref() {
       let _ = window.set_ignore_cursor_events(true);
       exclude_from_capture(window);
       let _ = window.show();
@@ -1481,46 +1531,19 @@ pub(crate) fn stitch_frames(frames: &[RgbaImage]) -> Result<(RgbaImage, Vec<Stri
 /// 列出历史截图（按修改时间倒序），供模块页「最近截图」展示。
 pub fn list_recent(app: &AppHandle) -> Result<Vec<ScreenshotItem>, String> {
   let dir = screenshots_dir(app)?;
-  let mut items = Vec::new();
-  let legacy = app
+  gallery::recent(&dir, &legacy_gallery_dir(app)?)
+}
+
+pub(super) fn legacy_gallery_dir(app: &AppHandle) -> Result<PathBuf, String> {
+  #[cfg(all(test, windows, feature = "custom-protocol"))]
+  if let Some(profile) = app.try_state::<styled_export::PrivateGallery>() {
+    return Ok(profile.0.join("legacy"));
+  }
+  app
     .path()
     .app_data_dir()
-    .map_err(|e| e.to_string())?
-    .join(SCREENSHOTS_DIR_NAME);
-  let entries = fs::read_dir(&dir)
-    .map_err(|e| e.to_string())?
-    .chain(fs::read_dir(legacy).into_iter().flatten());
-  for entry in entries.flatten() {
-    let path = entry.path();
-    let kind = match path.extension().and_then(|e| e.to_str()) {
-      Some("png") => "image",
-      Some("mp4") => "video",
-      _ => continue,
-    };
-    let meta = match entry.metadata() {
-      Ok(m) => m,
-      Err(_) => continue,
-    };
-    let modified_ms = meta
-      .modified()
-      .ok()
-      .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-      .map(|d| d.as_millis() as i64)
-      .unwrap_or(0);
-    items.push(ScreenshotItem {
-      name: path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default(),
-      path: path.to_string_lossy().into_owned(),
-      size: meta.len(),
-      modified_ms,
-      kind: kind.into(),
-    });
-  }
-  items.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
-  items.truncate(24);
-  Ok(items)
+    .map(|dir| dir.join(SCREENSHOTS_DIR_NAME))
+    .map_err(|e| e.to_string())
 }
 
 // ---- Tauri commands ----
@@ -1719,8 +1742,9 @@ pub async fn screenshot_scroll_begin(
     .capture_output
     .try_lock()
     .map_err(|_| "截图操作进行中")?;
-  let geometry = session_monitor_geometry(&state, monitor_index)?;
-  let (mx, my, frame_w, frame_h) = geometry;
+  let target = session_target(&state, monitor_index)?;
+  let geometry = target.geometry();
+  let (_, _, frame_w, frame_h) = geometry;
   let (rx, ry, rw, rh) = clamp_crop_rect(frame_w, frame_h, x, y, width, height);
 
   if state.scroll.lock().unwrap().is_some() {
@@ -1740,7 +1764,7 @@ pub async fn screenshot_scroll_begin(
 
   let session = ScrollSession {
     monitor_index,
-    monitor_origin: (mx, my),
+    target,
     x: rx,
     y: ry,
     width: rw,
@@ -1756,7 +1780,7 @@ pub async fn screenshot_scroll_begin(
   *state.scroll.lock().unwrap() = Some(session);
 
   // 保留选区框（点击穿透 + 排除捕获），让用户看得见截取范围并自由滚动页面
-  keep_selection_overlay(&app, monitor_index);
+  keep_selection_overlay(&app, Some(monitor_index));
 
   // 先返回，让覆盖窗的 await 立刻拿到结果。建悬浮条窗口会阻塞主线程，
   // 若与「命令响应的脚本投递」同时发生，两边互等 → 进程挂死（AppHang）。
@@ -1769,7 +1793,7 @@ pub async fn screenshot_scroll_begin(
     if stop.load(Ordering::Acquire) {
       return;
     }
-    show_toolbar(&deferred_app, geometry, region);
+    show_toolbar(&deferred_app, geometry, region, false);
     std::thread::sleep(Duration::from_millis(350));
     scroll_watcher(deferred_app, stop);
   });
@@ -1804,23 +1828,18 @@ fn scroll_watcher(app: AppHandle, stop: Arc<AtomicBool>) {
       let params = guard
         .as_ref()
         .filter(|s| Arc::ptr_eq(&s.stop, &stop))
-        .map(|s| {
-          (
-            s.monitor_index,
-            s.monitor_origin,
-            s.x,
-            s.y,
-            s.width,
-            s.height,
-          )
-        });
+        .map(|s| (s.monitor_index, s.target, s.x, s.y, s.width, s.height));
       params
     };
-    let Some((monitor_index, origin, x, y, w, h)) = params else {
+    let Some((monitor_index, target, x, y, w, h)) = params else {
       break;
     };
-    let frame = match capture_live_region_at(monitor_index, origin, x, y, w, h) {
+    let frame = match capture_live_region_at(target, x, y, w, h) {
       Ok(frame) => frame,
+      Err(e) if e == capture_target::CHANGED => {
+        let _ = app.emit_to(TOOLBAR_LABEL, "scroll-monitor-changed", ());
+        break;
+      }
       Err(_) => continue, // 偶发捕获失败：等下一轮轮询
     };
     let small = downsample(&frame, 8);
@@ -1895,7 +1914,7 @@ pub async fn screenshot_scroll_capture(
   app: AppHandle,
   restart: Option<bool>,
 ) -> Result<ScrollStatus, String> {
-  let (monitor_index, origin, x, y, w, h) = {
+  let (monitor_index, target, x, y, w, h) = {
     let state = app.state::<ScreenshotState>();
     let guard = state.scroll.lock().unwrap();
     let session = guard
@@ -1903,7 +1922,7 @@ pub async fn screenshot_scroll_capture(
       .ok_or_else(|| "没有正在进行的滚动截取".to_string())?;
     (
       session.monitor_index,
-      session.monitor_origin,
+      session.target,
       session.x,
       session.y,
       session.width,
@@ -1911,11 +1930,10 @@ pub async fn screenshot_scroll_capture(
     )
   };
 
-  let frame = tauri::async_runtime::spawn_blocking(move || {
-    capture_live_region_at(monitor_index, origin, x, y, w, h)
-  })
-  .await
-  .map_err(|e| format!("捕获任务异常: {}", e))??;
+  let frame =
+    tauri::async_runtime::spawn_blocking(move || capture_live_region_at(target, x, y, w, h))
+      .await
+      .map_err(|e| format!("捕获任务异常: {}", e))??;
 
   let status = {
     let state = app.state::<ScreenshotState>();
@@ -2025,9 +2043,12 @@ pub struct ToolbarInfo {
   pub max_duration_ms: u64,
   /// 录制开始时刻（Unix 毫秒，供悬浮条对表计时），滚动模式为 0
   pub started_at_ms: u64,
+  /// 排除历次暂停后的有效录制时长。
+  pub elapsed_ms: u64,
   /// 录制当前是否处于暂停态
   #[serde(default)]
   pub paused: bool,
+  pub hide_to_record: bool,
 }
 
 /// 悬浮控制条挂载时读取会话状态。
@@ -2043,10 +2064,12 @@ pub async fn screenshot_toolbar_info(app: AppHandle) -> Result<ToolbarInfo, Stri
       frame_count: scroll.frame_count,
       max_duration_ms: 0,
       started_at_ms: 0,
+      elapsed_ms: 0,
       paused: false,
+      hide_to_record: false,
     });
   }
-  if let Some((max_ms, started_ms, paused)) =
+  if let Some((max_ms, started_ms, elapsed_ms, paused, hide_to_record)) =
     crate::api::screenshot_record::recording_snapshot(&app)
   {
     return Ok(ToolbarInfo {
@@ -2054,7 +2077,9 @@ pub async fn screenshot_toolbar_info(app: AppHandle) -> Result<ToolbarInfo, Stri
       frame_count: 0,
       max_duration_ms: max_ms,
       started_at_ms: started_ms,
+      elapsed_ms,
       paused,
+      hide_to_record,
     });
   }
   Err("没有进行中的捕获会话".to_string())
@@ -2092,31 +2117,44 @@ pub fn list_screenshots(app: AppHandle) -> Result<Vec<ScreenshotItem>, String> {
   list_recent(&app)
 }
 
+fn save_styled_png(dir: &std::path::Path, data_url: &str) -> Result<String, String> {
+  use base64::Engine;
+  use std::io::Write;
+  if data_url.len() > 64 * 1024 * 1024 {
+    return Err("图片过大".into());
+  }
+  let encoded = data_url
+    .strip_prefix("data:image/png;base64,")
+    .ok_or("仅支持 PNG 图片")?;
+  let bytes = base64::engine::general_purpose::STANDARD
+    .decode(encoded)
+    .map_err(|e| e.to_string())?;
+  let mut reader =
+    image::ImageReader::with_format(std::io::Cursor::new(&bytes), image::ImageFormat::Png);
+  reader.limits(image::Limits::default());
+  reader.decode().map_err(|e| format!("无效图片: {}", e))?;
+  // A gallery refresh must never see a partial PNG or overwrite a same-tick export.
+  let prefix = timestamped_filename("Styled_", "png");
+  let mut file = tempfile::Builder::new()
+    .prefix(prefix.trim_end_matches(".png"))
+    .suffix(".tmp")
+    .tempfile_in(dir)
+    .map_err(|e| e.to_string())?;
+  file.write_all(&bytes).map_err(|e| e.to_string())?;
+  let path = file.path().with_extension("png");
+  file
+    .persist_noclobber(&path)
+    .map_err(|e| e.error.to_string())?;
+  Ok(path.to_string_lossy().into_owned())
+}
+
 /// 美化结果另存为新图片，保留原始截图。
 #[tauri::command]
 pub async fn screenshot_save_styled(app: AppHandle, data_url: String) -> Result<String, String> {
   let dir = screenshots_dir(&app)?;
-  let path = tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
-    use base64::Engine;
-    if data_url.len() > 64 * 1024 * 1024 {
-      return Err("图片过大".into());
-    }
-    let encoded = data_url
-      .strip_prefix("data:image/png;base64,")
-      .ok_or("仅支持 PNG 图片")?;
-    let bytes = base64::engine::general_purpose::STANDARD
-      .decode(encoded)
-      .map_err(|e| e.to_string())?;
-    let mut reader =
-      image::ImageReader::with_format(std::io::Cursor::new(&bytes), image::ImageFormat::Png);
-    reader.limits(image::Limits::default());
-    reader.decode().map_err(|e| format!("无效图片: {}", e))?;
-    let path = dir.join(timestamped_filename("Styled_", "png"));
-    fs::write(&path, bytes).map_err(|e| e.to_string())?;
-    Ok(path.to_string_lossy().into_owned())
-  })
-  .await
-  .map_err(|e| e.to_string())??;
+  let path = tauri::async_runtime::spawn_blocking(move || save_styled_png(&dir, &data_url))
+    .await
+    .map_err(|e| e.to_string())??;
   let _ = app.emit_to("main", "screenshot-saved", &path);
   Ok(path)
 }
@@ -2259,6 +2297,45 @@ mod tests {
   use std::sync::Arc;
 
   #[test]
+  fn styled_copies_are_complete_unique_and_reject_invalid_input() {
+    use base64::Engine;
+    let dir = tempfile::tempdir().unwrap();
+    let mut buf = std::io::Cursor::new(Vec::new());
+    RgbaImage::from_pixel(4, 3, Rgba([23, 45, 67, 255]))
+      .write_to(&mut buf, image::ImageFormat::Png)
+      .unwrap();
+    let url = format!(
+      "data:image/png;base64,{}",
+      base64::engine::general_purpose::STANDARD.encode(buf.get_ref())
+    );
+    let first = super::save_styled_png(dir.path(), &url).unwrap();
+    let second = super::save_styled_png(dir.path(), &url).unwrap();
+    assert_ne!(first, second);
+    for path in [first, second] {
+      assert_eq!(std::fs::read(path).unwrap(), *buf.get_ref());
+    }
+    for invalid in ["data:image/png;base64,AAAA", "data:text/plain;base64,AAAA"] {
+      assert!(super::save_styled_png(dir.path(), invalid).is_err());
+    }
+    assert_eq!(dir.path().read_dir().unwrap().count(), 2);
+    // Optional offline browser replay supplies the exact data URL sent by the editor.
+    if let Some(fixture) = std::env::var_os("JEDI_TEST_STYLED_DATA_URL_FILE") {
+      let data = std::fs::read_to_string(fixture).unwrap();
+      let path = super::save_styled_png(dir.path(), &data).unwrap();
+      let bytes = std::fs::read(&path).unwrap();
+      assert_eq!(
+        base64::engine::general_purpose::STANDARD.encode(&bytes),
+        data.strip_prefix("data:image/png;base64,").unwrap()
+      );
+      println!(
+        "Styled PNG {:?}, {} bytes",
+        image::image_dimensions(path).unwrap(),
+        bytes.len()
+      );
+    }
+  }
+
+  #[test]
   fn filenames_start_with_jedi() {
     for kind in ["", "Scroll_", "Styled_", "Import_", "Record_", "Clipboard_"] {
       assert!(super::timestamped_filename(kind, "png").starts_with(&format!("Jedi_{kind}")));
@@ -2289,6 +2366,7 @@ mod tests {
     let file = tempfile::NamedTempFile::new().unwrap().into_temp_path();
     let path = file.to_path_buf();
     let frame = MonitorFrame {
+      monitor_id: 1,
       index: 0,
       label: "screenshot-overlay-0".into(),
       frame_path: path.clone(),
@@ -2302,6 +2380,7 @@ mod tests {
       width: 2880,
       height: 1800,
       scale: 2.0,
+      web_scale: 2.0,
       window_targets: vec![WindowRect {
         x: 10,
         y: 20,
@@ -2535,7 +2614,16 @@ mod tests {
   fn returning_to_last_frame_discards_bad_scroll_candidate() {
     let mut session = super::ScrollSession {
       monitor_index: 0,
-      monitor_origin: (0, 0),
+      target: super::CaptureTarget {
+        id: 1,
+        bounds: super::WindowRect {
+          x: 0,
+          y: 0,
+          width: 64,
+          height: 30,
+        },
+        pixels: (64, 30),
+      },
       x: 0,
       y: 0,
       width: 64,

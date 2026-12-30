@@ -119,6 +119,18 @@
           </div>
           <div class="conversation-actions">
             <button
+              type="button"
+              class="agents-button quiet inspector-toggle"
+              :aria-expanded="showInspector"
+              :aria-label="t('desktop.chat.inspector.open')"
+              :title="t('desktop.chat.inspector.open')"
+              data-testid="agents-toggle-inspector"
+              @click="showInspector = !showInspector"
+            >
+              <v-icon :icon="mdiPageLayoutSidebarRight" size="17" aria-hidden="true" />
+              <span>{{ t('desktop.chat.inspector.open') }}</span>
+            </button>
+            <button
               v-if="compactMembers"
               type="button"
               class="agents-button members-toggle"
@@ -155,26 +167,44 @@
           <v-progress-circular indeterminate size="11" width="1.5" aria-hidden="true" />
           {{ t(store.scanning ? 'agents.scanning' : 'agents.saving') }}
         </div>
-        <MessageThread
-          :key="store.currentGroup.id"
-          :group="store.currentGroup"
-          :engines="store.engineOptions"
-          :saving="store.saving"
-          :scanning="store.scanning"
-          :retrying-run-ids="retryingRunIds"
-          @retry-run="retryRun"
-          @quote="quoteMessage"
-        />
-        <AgentComposer
-          :key="`composer-${store.currentGroup.id}`"
-          :group="store.currentGroup"
-          :engines="store.engineOptions"
-          :active-runs="store.activeRuns"
-          :scanning="store.scanning"
-          :saving="store.saving"
-          :send-message="sendMessage"
-          @schedule="openTaskCenter($event, store.currentGroup.id)"
-        />
+        <div class="conversation-body">
+          <div class="conversation-thread">
+            <MessageThread
+              :key="store.currentGroup.id"
+              :group="store.currentGroup"
+              :engines="store.engineOptions"
+              :saving="store.saving"
+              :scanning="store.scanning"
+              :retrying-run-ids="retryingRunIds"
+              :approvals="currentApprovals"
+              @retry-run="retryRun"
+              @quote="quoteMessage"
+              @approval="decideApproval"
+            />
+            <AgentComposer
+              :key="`composer-${store.currentGroup.id}`"
+              :group="store.currentGroup"
+              :engines="store.engineOptions"
+              :active-runs="store.activeRuns"
+              :scanning="store.scanning"
+              :saving="store.saving"
+              :send-message="sendMessage"
+              @schedule="openTaskCenter($event, store.currentGroup.id)"
+            />
+          </div>
+          <!-- 执行详情（画板 02）：默认收起；窄宽度下悬浮于右侧 -->
+          <PlanInspector
+            v-if="showInspector"
+            class="conversation-inspector"
+            :runs="store.currentGroup.runs"
+            :members="store.currentGroup.members"
+            :engines="store.engineOptions"
+            :execution-mode="store.currentGroup.executionMode"
+            :approvals-count="currentApprovals.length"
+            @close="showInspector = false"
+            @view-permissions="openMembersForApprovals"
+          />
+        </div>
       </section>
 
       <section v-else class="empty-workspace" data-testid="agents-empty">
@@ -310,6 +340,7 @@ import {
   mdiDeleteOutline,
   mdiFolderOutline,
   mdiInformationOutline,
+  mdiPageLayoutSidebarRight,
   mdiPlus,
   mdiPound,
   mdiRefresh,
@@ -319,6 +350,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import { openTaskCenter, type TimelineMessage } from '@/agent/taskInbox'
+import PlanInspector from '@/components/chat/PlanInspector.vue'
 import { useAgentsStore } from '@/stores/agents'
 import type { AgentGroup, AgentGroupMessage, CreateAgentGroupInput } from '@/types/agents'
 import AgentComposer from './agent-composer.vue'
@@ -344,6 +376,8 @@ const busyMemberIds = ref<string[]>([])
 const retryingRunIds = ref<string[]>([])
 const workspaceElement = ref<HTMLElement | null>(null)
 const compactMembers = ref(true)
+// 执行详情侧栏：按画板 02 默认收起，仅用户显式展开
+const showInspector = ref(false)
 let resizeObserver: ResizeObserver | undefined
 
 const displayError = computed(() => localError.value || store.error)
@@ -519,6 +553,17 @@ function openDelete(): void {
   deleteTarget.value = store.currentGroup
 }
 
+// 执行详情里的"查看权限"：窄宽度直接打开成员对话框；宽宽度滚动到成员
+// 面板的审批区（审批与策略都登记在那里，不另造第二份入口）。
+function openMembersForApprovals(): void {
+  if (compactMembers.value) {
+    showMembers.value = true
+    return
+  }
+  const target = workspaceElement.value?.querySelector<HTMLElement>('.approval-section')
+  target?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+}
+
 async function deleteGroup(): Promise<void> {
   const group = deleteTarget.value
   if (!group || deleting.value) return
@@ -602,6 +647,10 @@ onUnmounted(() => {
 .sidebar-create { justify-content: flex-start; margin-top: 9px; width: 100%; }
 .groups-hint { margin: auto 7px 0; padding-top: 22px; color: var(--text-muted); font-size: 11px; line-height: 1.8; }
 .conversation-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+.conversation-body { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.conversation-thread { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.conversation-inspector { flex: 0 0 252px; }
+.inspector-toggle { min-height: 30px; padding: 4px 8px; font-size: 11px; }
 .conversation-header { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 12px; padding: 17px 20px 15px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .conversation-identity { flex: 1 1 170px; min-width: 0; }
 .conversation-identity h2 { display: flex; align-items: flex-start; gap: 5px; margin: 0; color: var(--text); font-size: 16px; font-weight: 650; line-height: 1.5; overflow-wrap: anywhere; }
@@ -662,6 +711,19 @@ onUnmounted(() => {
   .empty-content h2 { font-size: 20px; }
   .empty-workspace-icon { width: 52px; height: 52px; }
   .workspace-error-wrap { padding: 8px; max-height: 140px; }
+}
+/* 画板 02：窄容器下执行详情悬浮在右侧，不挤压会话 */
+@container (max-width: 1050px) {
+  .conversation-inspector {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(330px, 96vw);
+    z-index: 8;
+    overflow-y: auto;
+    box-shadow: -10px 0 36px rgb(17 18 34 / 0.3);
+  }
 }
 @media (prefers-reduced-motion: reduce) { .group-item { transition: none; } }
 </style>

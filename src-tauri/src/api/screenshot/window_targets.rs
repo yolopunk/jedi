@@ -1,30 +1,4 @@
-use serde::Serialize;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(super) struct WindowRect {
-  pub(super) x: i32,
-  pub(super) y: i32,
-  pub(super) width: u32,
-  pub(super) height: u32,
-}
-
-impl WindowRect {
-  /// 与显示器相交，并转成该显示器左上角为原点的坐标。
-  pub(super) fn on_monitor(self, monitor: Self) -> Option<Self> {
-    let left = i64::from(self.x.max(monitor.x));
-    let top = i64::from(self.y.max(monitor.y));
-    let right = (i64::from(self.x) + i64::from(self.width))
-      .min(i64::from(monitor.x) + i64::from(monitor.width));
-    let bottom = (i64::from(self.y) + i64::from(self.height))
-      .min(i64::from(monitor.y) + i64::from(monitor.height));
-    (right > left && bottom > top).then(|| Self {
-      x: (left - i64::from(monitor.x)) as i32,
-      y: (top - i64::from(monitor.y)) as i32,
-      width: (right - left) as u32,
-      height: (bottom - top) as u32,
-    })
-  }
-}
+use super::WindowRect;
 
 /// EnumWindows 从前往后枚举；与 xcap 的 Windows 列表相比，它也包含 Jedi 自己的窗口。
 #[cfg(target_os = "windows")]

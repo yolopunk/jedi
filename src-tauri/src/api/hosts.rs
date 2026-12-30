@@ -26,18 +26,11 @@ pub(crate) fn write_hosts_content(content: &str, elevate: bool) -> Result<(), St
   }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct HostEntry {
-  pub ip: String,
-  pub domain: String,
-  pub disabled: bool,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-pub struct GroupHosts {
-  pub name: String,
-  pub hosts: Vec<HostEntry>,
-}
+#[path = "hosts_format.rs"]
+mod hosts_format;
+pub(crate) use hosts_format::render_hosts_content;
+use hosts_format::{disable_managed_hosts, parse_hosts_groups};
+pub use hosts_format::{GroupHosts, HostEntry};
 
 pub fn load_local_config(_app: &AppHandle) -> Result<Vec<GroupHosts>, Box<dyn Error>> {
   // 不再从文件读取，直接返回默认配置
@@ -151,58 +144,7 @@ pub async fn update_hosts_with_groups(
   let hosts_content = std::fs::read_to_string(HOSTS_PATH)
     .map_err(|e| format!("读取 hosts 文件失败（可能需要管理员权限）: {}", e))?;
 
-  // 分析原始 hosts 文件，提取非 Jedi 管理部分
-  let mut new_lines: Vec<String> = Vec::new();
-  let mut in_jedi_section = false;
-
-  for line in hosts_content.lines() {
-    let trimmed = line.trim_start();
-
-    // 检查是否进入 Jedi 管理部分
-    if trimmed.starts_with("# === JEDI HOSTS MANAGER ===") {
-      in_jedi_section = true;
-      continue;
-    }
-
-    // 检查是否离开 Jedi 管理部分
-    if trimmed.starts_with("# === END JEDI HOSTS MANAGER ===") {
-      in_jedi_section = false;
-      continue;
-    }
-
-    // 如果不在 Jedi 管理部分中，添加到非 Jedi 行
-    if !in_jedi_section {
-      new_lines.push(line.to_string());
-    }
-  }
-
-  new_lines.push("# === JEDI HOSTS MANAGER ===".to_string());
-
-  for g in &groups {
-    // 创建分组标题，表格式格式
-    let group_name = g.name.clone();
-    new_lines.push(format!("# +{}+", group_name));
-
-    // 按域名排序显示
-    let mut sorted_hosts: Vec<HostEntry> = g.hosts.clone();
-    sorted_hosts.sort_by(|a, b| a.domain.cmp(&b.domain));
-
-    for host in sorted_hosts {
-      if host.disabled {
-        // 如果禁用，添加注释符号
-        new_lines.push(format!("# {} {}", host.ip, host.domain));
-      } else {
-        // 如果启用，正常显示
-        new_lines.push(format!("{} {}", host.ip, host.domain));
-      }
-    }
-
-    // 不需要分组结束标记，下一个分组开始即表示上一个分组结束
-  }
-
-  new_lines.push("# === END JEDI HOSTS MANAGER ===".to_string());
-
-  let new_content = new_lines.join("\n") + "\n";
+  let new_content = render_hosts_content(&hosts_content, &groups)?;
 
   // 写入失败必须回传：静默吞掉会让前端以为已经生效（例如没有管理员权限时）。
   // 无权限时 write_hosts_content 会转 UAC 一次性提权（阻塞等待），放 spawn_blocking。
@@ -243,100 +185,12 @@ fn build_revert_content() -> Result<Option<String>, String> {
   let hosts_content = std::fs::read_to_string(HOSTS_PATH)
     .map_err(|e| format!("读取 hosts 文件失败（可能需要管理员权限）: {}", e))?;
 
-  let mut new_lines = Vec::new();
-  let mut in_jedi_section = false;
-  let mut jedi_section_lines = Vec::new();
-
-  // 首先收集所有非Jedi部分的行
-  for line in hosts_content.lines() {
-    let trimmed = line.trim_start();
-
-    if trimmed.starts_with("# === JEDI HOSTS MANAGER ===") {
-      in_jedi_section = true;
-      jedi_section_lines.push(line.to_string());
-      continue;
-    }
-
-    if trimmed.starts_with("# === END JEDI HOSTS MANAGER ===") {
-      in_jedi_section = false;
-      jedi_section_lines.push(line.to_string());
-      continue;
-    }
-
-    if in_jedi_section {
-      // 如果是Jedi部分，收集这些行
-      jedi_section_lines.push(line.to_string());
-    } else {
-      // 如果不是Jedi部分，直接添加到新行中
-      new_lines.push(line.to_string());
-    }
-  }
-
-  // 如果没有找到Jedi部分，直接返回
-  if jedi_section_lines.is_empty() {
-    return Ok(None);
-  }
-
-  // 处理Jedi部分，确保所有hosts条目都被注释
-  let mut in_group = false;
-  for line in &jedi_section_lines {
-    let trimmed = line.trim_start();
-
-    if trimmed.starts_with("# ===")
-      || trimmed.starts_with("# +")
-      || line.trim().is_empty()
-      || (trimmed.starts_with("#") && trimmed.len() == 1)
-    {
-      // 保留分组行和分隔线
-      new_lines.push(line.to_string());
-      if trimmed.starts_with("# +") && trimmed.ends_with("+") {
-        in_group = true;
-      }
-    } else if in_group {
-      // 如果是hosts条目，确保它被注释
-      if !trimmed.starts_with('#') {
-        // 如果还没有注释，添加注释
-        new_lines.push(format!("# {}", line));
-      } else if trimmed.starts_with("# ")
-        && !trimmed.starts_with("# ===")
-        && !trimmed.starts_with("# +")
-      {
-        // 如果是被注释的hosts条目，保持注释
-        new_lines.push(line.to_string());
-      } else {
-        // 其他注释行直接添加
-        new_lines.push(line.to_string());
-      }
-    } else {
-      // 其他行直接添加
-      new_lines.push(line.to_string());
-    }
-  }
-
-  // 写入新的hosts文件（失败必须回传，否则界面会谎报「已禁用」——由调用方保证）
-  Ok(Some(new_lines.join("\n")))
+  disable_managed_hosts(&hosts_content)
 }
 
 #[tauri::command]
 pub fn get_hosts_path() -> String {
   HOSTS_PATH.to_string()
-}
-
-/// 保存当前累积的分组（空分组直接丢弃），解析与收尾共用。
-fn flush_group(
-  result: &mut Vec<GroupHosts>,
-  current_group: &mut Option<String>,
-  current_hosts: &mut Vec<HostEntry>,
-) {
-  if let Some(name) = current_group.take() {
-    if !current_hosts.is_empty() {
-      result.push(GroupHosts {
-        name,
-        hosts: std::mem::take(current_hosts),
-      });
-    }
-  }
-  current_hosts.clear();
 }
 
 #[tauri::command]
@@ -346,111 +200,6 @@ pub fn read_system_hosts() -> Result<Vec<GroupHosts>, String> {
     std::fs::read_to_string(HOSTS_PATH).map_err(|e| format!("读取 hosts 文件失败: {}", e))?;
 
   Ok(parse_hosts_groups(&hosts_content))
-}
-
-/// 解析 hosts 文件内容里 Jedi 管理的分组。
-///
-/// 只认 `# === JEDI HOSTS MANAGER ===` 与结束标记之间的内容；文件里没有这一段、
-/// 或者这一段没有任何条目时返回空列表 —— 不再凭空造一个 "System Default" 分组：
-/// 那会让界面显示文件里并不存在的条目，并在下一次写入时把它们真的写进 hosts。
-fn parse_hosts_groups(hosts_content: &str) -> Vec<GroupHosts> {
-  let mut result: Vec<GroupHosts> = Vec::new();
-
-  let mut current_group: Option<String> = None;
-  let mut current_hosts: Vec<HostEntry> = Vec::new();
-  let mut in_jedi_section = false;
-
-  // 解析hosts文件内容
-  for line in hosts_content.lines() {
-    let trimmed = line.trim_start();
-
-    // 检查是否进入Jedi管理的部分
-    if trimmed.starts_with("# === JEDI HOSTS MANAGER ===") {
-      // 出现新的起始标记（例如手工追加过重复段）：只认最后一段
-      flush_group(&mut result, &mut current_group, &mut current_hosts);
-      result.clear();
-      in_jedi_section = true;
-      continue;
-    }
-
-    // 检查是否离开Jedi管理的部分
-    if trimmed.starts_with("# === END JEDI HOSTS MANAGER ===") {
-      in_jedi_section = false;
-      flush_group(&mut result, &mut current_group, &mut current_hosts);
-      continue;
-    }
-
-    // 如果不在Jedi管理的部分，跳过
-    if !in_jedi_section {
-      continue;
-    }
-
-    // 解析分组行
-    if trimmed.starts_with("# +") && trimmed.ends_with('+') && trimmed.len() > 3 {
-      // 保存之前的分组数据（如果有）
-      flush_group(&mut result, &mut current_group, &mut current_hosts);
-
-      // 从分组行提取分组名称（去掉 "# +" 前缀与末尾的 "+"）
-      let start_idx = "# +".len();
-      let end_idx = trimmed.len() - 1;
-      current_group = Some(trimmed[start_idx..end_idx].trim().to_string());
-      continue;
-    }
-
-    // 解析hosts条目 - 处理注释行和非注释行
-    if current_group.is_some()
-      && !trimmed.is_empty()
-      && !trimmed.starts_with("# +")
-      && !trimmed.starts_with("# ===")
-    {
-      // 检查是否是注释行（已禁用的条目）
-      let (line_to_parse, is_disabled) = if trimmed.starts_with("# ")
-        && !trimmed.starts_with("# +")
-        && !trimmed.starts_with("# ===")
-      {
-        // 如果是普通注释行，去除注释符号
-        (trimmed[2..].to_string(), true)
-      } else if trimmed.starts_with('#')
-        && !trimmed.starts_with("#+")
-        && !trimmed.starts_with("#===")
-      {
-        // 如果只有#没有空格，也去除
-        (trimmed[1..].to_string(), true)
-      } else {
-        (trimmed.to_string(), false)
-      };
-
-      // 解析IP和域名
-      let parts: Vec<&str> = line_to_parse.split_whitespace().collect();
-      if parts.len() >= 2 {
-        let ip = parts[0].to_string();
-
-        // 支持一行多个域名 (Aliases)
-        for part in parts.iter().skip(1) {
-          let domain = part.to_string();
-          // 跳过注释部分（如果在行尾有注释）
-          if domain.starts_with('#') {
-            break;
-          }
-
-          // 检查是否已经存在相同的域名，避免重复
-          let domain_exists = current_hosts.iter().any(|h| h.domain == domain);
-          if !domain_exists {
-            current_hosts.push(HostEntry {
-              ip: ip.clone(),
-              domain,
-              disabled: is_disabled,
-            });
-          }
-        }
-      }
-    }
-  }
-
-  // 文件结束时收尾（最后一段可能缺少结束标记）
-  flush_group(&mut result, &mut current_group, &mut current_hosts);
-
-  result
 }
 
 // ==================== 远程数据源 ====================
@@ -527,7 +276,64 @@ pub fn remove_hosts_source(app: AppHandle, name: String) -> Result<Vec<HostsSour
 
 #[cfg(test)]
 mod tests {
+  use super::hosts_format::{END, START};
   use super::*;
+
+  #[test]
+  fn managed_file_round_trip_preserves_addresses_and_external_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hosts");
+    let before = "\u{feff}# local\r\n127.0.0.1 local.test\r\n";
+    let after = "# untouched\n192.0.2.9 external.test";
+    let original = format!("{before}{START}\r\n# +开发+\r\n# local note\r\n127.0.0.1 api.test\r\n::1 api.test\r\n# 192.0.2.1 api.test\r\n{END}\r\n{after}");
+    std::fs::write(&path, &original).unwrap();
+    let content = std::fs::read_to_string(&path).unwrap();
+    let groups = parse_hosts_groups(&content);
+    assert_eq!(groups[0].hosts.len(), 3);
+    let updated = render_hosts_content(&content, &groups).unwrap();
+    std::fs::write(&path, updated).unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.starts_with(before) && saved.ends_with(after));
+    assert!(saved.contains("127.0.0.1 api.test\r\n::1 api.test\r\n# 192.0.2.1 api.test\r\n"));
+    let read_back = parse_hosts_groups(&saved);
+    assert_eq!(read_back[0].name, "开发");
+    assert_eq!(read_back[0].hosts.len(), 3);
+    assert!(read_back[0].hosts[2].disabled);
+    let disabled = disable_managed_hosts(&saved).unwrap().unwrap();
+    assert!(disabled.starts_with(before) && disabled.ends_with(after));
+    assert!(parse_hosts_groups(&disabled)[0]
+      .hosts
+      .iter()
+      .all(|host| host.disabled));
+    assert_eq!(disable_managed_hosts(&disabled).unwrap().unwrap(), disabled);
+  }
+
+  #[test]
+  fn malformed_sections_cancel_both_operations() {
+    for content in [
+      format!("{START}\n127.0.0.1 local.test"),
+      format!("{END}\n"),
+      format!("{START}\n{START}\n{END}\n"),
+    ] {
+      assert!(render_hosts_content(&content, &[]).is_err());
+      assert!(disable_managed_hosts(&content).is_err());
+    }
+    let ordinary = format!("{START} notes\n127.0.0.1 local.test");
+    assert!(disable_managed_hosts(&ordinary).unwrap().is_none());
+    assert!(render_hosts_content(&ordinary, &[])
+      .unwrap()
+      .starts_with(&ordinary));
+  }
+
+  #[test]
+  fn invalid_mapping_cannot_add_unmanaged_lines() {
+    let mut groups = parse_hosts_groups(&format!("{START}\n# +dev+\n::1 local.test\n{END}"));
+    groups[0].hosts[0].domain = format!("local.test\n{END}");
+    assert!(render_hosts_content("", &groups).is_err());
+    groups[0].hosts.clear();
+    groups[0].name = "dev\r\nother".into();
+    assert!(render_hosts_content("", &groups).is_err());
+  }
 
   #[test]
   fn test_hosts_source_serde_camel_case() {

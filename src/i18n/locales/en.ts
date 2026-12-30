@@ -1,9 +1,20 @@
 import agents from './agents-en'
 import automation from './automation-en'
+import capture from './desktop-capture-en'
+import chat from './desktop-chat-en'
+import home from './desktop-home-en'
+import hosts from './desktop-hosts-en'
+import pod from './desktop-pod-en'
+import settings from './desktop-settings-en'
+import shell from './desktop-shell-en'
+import tasks from './desktop-tasks-en'
+import tools from './desktop-tools-en'
+import wall from './desktop-wall-en'
 import dispatch from './dispatch-en'
 import podcast from './podcast-en'
 
 export default {
+  desktop: { shell, wall, hosts, pod, capture, settings, chat, tasks, home, tools },
   agents,
   automation,
   dispatch,
@@ -914,6 +925,7 @@ export default {
     saved: 'Saved: {path}',
     sentToChat: 'Screenshot added to chat input',
     captureFailed: 'Capture failed: {message}',
+    canvasUnavailable: 'Could not create the export canvas. Try a smaller image.',
     recent: 'Recent Captures',
     recentEmpty: 'No captures yet — take one first',
     openFolder: 'Open in folder',
@@ -933,6 +945,7 @@ export default {
       frameHint: 'Scrolling · {height} px stitched',
       frameScrollHint: 'Scroll down slowly inside the frame',
       matchLost: 'No match — scroll back a little, then continue',
+      monitorChanged: 'Display changed. Select the area again.',
       matchLostShort: 'no match, scroll back',
       instruction:
         'Keep part of the previous screen visible. Wait for the preview to update before scrolling again.',

@@ -1,5 +1,5 @@
 <template>
-  <div class="ctrl-root" :class="`mode-${mode}`">
+  <div class="ctrl-root" :class="[`mode-${mode}`, { 'has-error': errorText }]">
     <!-- 滚动截长图控制条：随滚自动捕获，这里只做完成/取消/手动补拍 -->
     <div v-if="mode === 'scroll'" class="ctrl-bar" role="toolbar" :aria-label="t('screenshot.scrolling.title')">
       <div class="frame-counter" :title="t('screenshot.scrolling.frames', { count: frameCount })">
@@ -24,21 +24,32 @@
       </button>
     </div>
 
-    <!-- 录屏控制条 -->
-    <div v-else-if="mode === 'record'" class="ctrl-bar" role="toolbar" :aria-label="t('screenshot.record.recording')">
+    <!-- 录屏控制条：状态点 + 计时 + 暂停 / 结束（Record 设计稿的控制盒） -->
+    <div v-else-if="mode === 'record'" class="ctrl-bar" role="toolbar" :aria-label="t('desktop.capture.recordBar.title')">
+      <template v-if="confirmHide">
+        <span class="restore-key" :title="hideLabel">{{ t('desktop.capture.recordBar.restore', { key: restoreKey }) }}</span>
+        <button class="cb-btn cb-tonal" type="button" :disabled="working" @click="confirmHide = false">{{ t('common.cancel') }}</button>
+        <button class="cb-btn cb-primary cb-hide-confirm" type="button" :disabled="working" :aria-label="hideLabel" @click="hideControls">{{ t(hideToRecord ? 'desktop.capture.recordBar.record' : 'desktop.capture.recordBar.hide') }}</button>
+      </template>
+      <template v-else>
       <span class="rec-indicator" :title="t('screenshot.record.maxDuration')">
         <span class="rec-dot" :class="{ paused: paused }" aria-hidden="true"></span>
-        <span class="rec-label">{{ paused ? t('screenshot.record.paused') : 'REC' }}</span>
+        <span class="rec-label">{{ paused ? t('screenshot.record.paused') : t('desktop.capture.recordBar.title') }}</span>
         <span class="rec-elapsed">{{ elapsedLabel }}</span>
       </span>
-      <button class="cb-btn cb-tonal" type="button" :disabled="working" @click="togglePause">
+      <button v-if="restoreKey && (!paused || hideToRecord)" class="cb-btn cb-hide" type="button" :aria-label="hideLabel" :title="hideLabel" :disabled="working" @click="confirmHide = true">
+        <span v-if="hideToRecord">{{ t('desktop.capture.recordBar.hideAndRecord') }}</span>
+        <v-icon v-else :icon="mdiEyeOffOutline" size="17" aria-hidden="true" />
+      </button>
+      <button v-if="!hideToRecord" class="cb-btn cb-tonal" type="button" :aria-label="recordToggleLabel" :title="recordToggleLabel" :disabled="working" @click="togglePause">
         <v-icon :icon="paused ? mdiPlayCircleOutline : mdiPauseCircleOutline" size="17" aria-hidden="true" />
-        {{ paused ? t('screenshot.record.resume') : t('screenshot.record.pause') }}
+        <span class="control-label">{{ recordToggleLabel }}</span>
       </button>
-      <button class="cb-btn cb-stop" type="button" :disabled="working" @click="stop">
+      <button class="cb-btn cb-stop" type="button" :aria-label="t('desktop.capture.recordBar.stop')" :title="t('desktop.capture.recordBar.stop')" :disabled="working" @click="stop">
         <v-icon :icon="mdiStopCircleOutline" size="17" aria-hidden="true" />
-        {{ t('screenshot.record.stop') }}
+        <span class="control-label">{{ t('desktop.capture.recordBar.stop') }}</span>
       </button>
+      </template>
     </div>
 
     <div v-if="errorText" class="ctrl-error" role="alert">{{ errorText }}</div>
@@ -46,12 +57,19 @@
 </template>
 
 <script setup lang="ts">
-import { mdiPauseCircleOutline, mdiPlayCircleOutline, mdiStopCircleOutline } from '@mdi/js'
+import {
+  mdiEyeOffOutline,
+  mdiPauseCircleOutline,
+  mdiPlayCircleOutline,
+  mdiStopCircleOutline,
+} from '@mdi/js'
 import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  getCaptureHotkey,
+  hideRecordingControls,
   screenshotScrollCancel,
   screenshotScrollCapture,
   screenshotScrollFinish,
@@ -71,6 +89,39 @@ const working = ref(false)
 const errorText = ref('')
 const elapsedMs = ref(0)
 const paused = ref(false)
+const restoreKey = ref('')
+const confirmHide = ref(false)
+const hideToRecord = ref(false)
+const hideLabel = computed(() =>
+  t(
+    hideToRecord.value
+      ? 'desktop.capture.recordBar.startHint'
+      : 'desktop.capture.recordBar.hideHint',
+    { key: restoreKey.value }
+  )
+)
+
+async function hideControls() {
+  if (working.value || !confirmHide.value) return
+  working.value = true
+  try {
+    await hideRecordingControls(restoreKey.value)
+    if (hideToRecord.value) {
+      pausedMs += performance.now() - pauseAnchor
+      pauseAnchor = 0
+      paused.value = false
+    }
+  } catch {
+    showError(t('desktop.capture.recordBar.hideFailed'))
+    restoreKey.value = await getCaptureHotkey().catch(() => '')
+  } finally {
+    confirmHide.value = false
+    working.value = false
+  }
+}
+const recordToggleLabel = computed(() =>
+  paused.value ? t('screenshot.record.resume') : t('screenshot.record.pause')
+)
 let maxDurationMs = 0
 let recordStartAt = 0
 let pausedMs = 0
@@ -181,7 +232,7 @@ function startClock() {
 
 function updateClock() {
   if (stopping) return
-  elapsedMs.value = Math.max(0, (pauseAnchor || Date.now()) - recordStartAt - pausedMs)
+  elapsedMs.value = Math.max(0, (pauseAnchor || performance.now()) - recordStartAt - pausedMs)
   void emit('region-record-clock', { elapsedMs: elapsedMs.value, paused: paused.value }).catch(
     console.warn
   )
@@ -192,7 +243,7 @@ async function togglePause() {
   if (isDuplicateAction('pause')) return
   try {
     paused.value = await toggleRegionRecordPause()
-    const now = Date.now()
+    const now = performance.now()
     if (paused.value) {
       pauseAnchor = now
     } else if (pauseAnchor) {
@@ -248,15 +299,23 @@ async function initFromBackend() {
     frameCount.value = info.frameCount
     maxDurationMs = info.maxDurationMs
     paused.value = info.paused
+    hideToRecord.value = !!info.hideToRecord
+    confirmHide.value = false
+    restoreKey.value =
+      mode.value === 'record' && (hideToRecord.value || window.innerWidth <= 260)
+        ? await getCaptureHotkey().catch(() => '')
+        : ''
     stopping = false
     autoStopFired = false
     working.value = false
     stopClock()
     if (info.mode === 'record') {
-      // 用后端起始时刻对表，避免窗口复用导致计时漂移
-      recordStartAt = info.startedAtMs > 0 ? info.startedAtMs : Date.now()
+      const now = performance.now()
+      const elapsed =
+        info.elapsedMs ?? (info.startedAtMs > 0 ? Math.max(0, Date.now() - info.startedAtMs) : 0)
+      recordStartAt = now - elapsed
       pausedMs = 0
-      pauseAnchor = paused.value ? Date.now() : 0
+      pauseAnchor = paused.value ? now : 0
       updateClock()
       startClock()
     } else {
@@ -273,6 +332,11 @@ onMounted(async () => {
   await initFromBackend()
   if (mode.value === '') return
 
+  unlisteners.push(
+    await listen('scroll-monitor-changed', () => {
+      if (mode.value === 'scroll') showError(t('screenshot.scrolling.monitorChanged'), true)
+    })
+  )
   unlisteners.push(
     await listen<{ frameCount: number; stitchedHeight: number; matchOk: boolean }>(
       'scroll-frame',
@@ -467,8 +531,8 @@ onUnmounted(() => {
 }
 
 .rec-label {
-  font: 700 11px/1 var(--jedi-font-mono, monospace);
-  letter-spacing: 1.2px;
+  font: 600 11px/1 var(--jedi-font-mono, monospace);
+  letter-spacing: 0.3px;
 }
 
 .rec-elapsed {
@@ -478,12 +542,41 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
+.restore-key {
+  width: 96px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: white;
+  font: 600 11px/1.1 var(--jedi-font-ui, sans-serif);
+}
+.cb-hide, .cb-hide-confirm, .restore-key + .cb-tonal {
+  min-width: 32px;
+  justify-content: center;
+  padding: 0 5px;
+}
+
+@media (max-width: 260px) {
+  .rec-label, .control-label { display: none; }
+  .cb-tonal:has(.control-label), .cb-stop {
+    width: 40px;
+    justify-content: center;
+    padding: 0;
+  }
+}
+
+/* The native toolbar has only 64 logical pixels of height. */
+.ctrl-root.has-error {
+  grid-template-rows: 40px 24px;
+  align-content: center;
+}
+
+.has-error .ctrl-bar {
+  height: 38px;
+}
+
 .ctrl-error {
-  position: absolute;
-  top: 54px;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 7px 13px;
+  line-height: 18px;
+  padding: 1px 13px;
   border: 1px solid rgba(255, 160, 160, 0.2);
   border-radius: 8px;
   background: rgba(127, 29, 29, 0.95);

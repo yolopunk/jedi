@@ -534,8 +534,8 @@ onUnmounted(() => {
 }
 
 .pm-btn:hover {
-  background: rgb(var(--ink-rgb) / 0.06);
-  color: var(--text);
+  background: rgb(var(--accent-rgb) / 0.1);
+  color: var(--accent);
 }
 
 .pm-value {
@@ -586,7 +586,8 @@ onUnmounted(() => {
 }
 
 .pm-item:hover {
-  background: rgb(var(--ink-rgb) / 0.06);
+  background: rgb(var(--accent-rgb) / 0.1);
+  color: var(--accent);
 }
 
 .pm-item .pm-check {
@@ -594,12 +595,19 @@ onUnmounted(() => {
   color: var(--accent);
 }
 
-.pm-danger {
+.pm-item.pm-danger,
+.pm-item.pm-danger:hover {
   color: var(--danger);
 }
 
-.pm-danger:hover {
+.pm-item.pm-danger:hover {
   background: rgb(var(--danger-rgb) / 0.1);
+}
+
+.pm-btn:focus-visible,
+.pm-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .pin-hint {

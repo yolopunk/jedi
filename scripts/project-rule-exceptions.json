@@ -98,20 +98,6 @@
     "reason": "Existing literal; review localization or non-translatable notation separately."
   },
   {
-    "rule": "ui-literal",
-    "file": "src/components/layout/AppSidebar.vue",
-    "detail": "alt=Jedi Logo",
-    "count": 1,
-    "reason": "Existing literal; review localization or non-translatable notation separately."
-  },
-  {
-    "rule": "ui-literal",
-    "file": "src/components/podcast/AddSubscriptionDialog.vue",
-    "detail": "URL",
-    "count": 1,
-    "reason": "Existing literal; review localization or non-translatable notation separately."
-  },
-  {
     "rule": "component-style",
     "file": "src/components/podcast/EpisodeShowNotes.vue",
     "detail": "Component stylesheet must be scoped or a CSS module",
@@ -374,20 +360,6 @@
     "rule": "ui-literal",
     "file": "src/views/AiChat/index.vue",
     "detail": "YOU",
-    "count": 1,
-    "reason": "Existing literal; review localization or non-translatable notation separately."
-  },
-  {
-    "rule": "ui-literal",
-    "file": "src/views/AiChat/index.vue",
-    "detail": "title=查看调用 / 执行链路",
-    "count": 1,
-    "reason": "Existing literal; review localization or non-translatable notation separately."
-  },
-  {
-    "rule": "ui-literal",
-    "file": "src/views/AiChat/index.vue",
-    "detail": "aria-label=查看调用 / 执行链路",
     "count": 1,
     "reason": "Existing literal; review localization or non-translatable notation separately."
   },

@@ -14,11 +14,19 @@ import {
   disableAllHosts,
   enableAllHosts,
   findHostEntry,
-  findHostIndex,
   updateHostEntryStatus,
 } from '@/utils/hostsUtils'
 
 export type NotifyFunction = (text: string, color: 'success' | 'error' | 'info' | 'warning') => void
+
+/** 条目变更的结果：ok 为 false 表示数据未变或已回滚到操作前。 */
+export interface HostMutationResult {
+  ok: boolean
+  /** 成功时指向分组里的那条真实条目；其余情况为 null，界面不要按域名 + IP 反查。 */
+  host: HostEntry | null
+}
+
+const MUTATION_REJECTED: HostMutationResult = { ok: false, host: null }
 
 /**
  * 条目的内容指纹（顺序无关）。
@@ -76,13 +84,54 @@ export function useHostsData(notify: NotifyFunction) {
     hostsResolveSwitch.value = false
   }
 
-  function getCurrentGroup(): Group | null {
-    const group = groups.value.find((g: Group) => g.name === selectedGroup.value)
-    if (!group) {
-      notify('未找到对应分组', 'error')
-      return null
-    }
-    return group
+  // ===== 条目变更的公共约束 =====
+
+  /** 远程订阅分组只读：内容跟随订阅同步，本地不增改删。 */
+  function isRemoteGroup(name: string): boolean {
+    return remoteSources.value.some(source => source.name === name)
+  }
+
+  /** 同一分组同一条目的同类操作在途时，重复触发（双击、连点）直接忽略，不再排第二次写入。 */
+  const inFlight = new Set<string>()
+  function beginMutation(key: string): boolean {
+    if (inFlight.has(key)) return false
+    inFlight.add(key)
+    return true
+  }
+  function endMutation(key: string) {
+    inFlight.delete(key)
+  }
+
+  /** 目标分组：显式传入的名字优先；缺省才是当前选中分组。 */
+  function resolveGroup(name?: string): Group | null {
+    const target = name ?? selectedGroup.value
+    const group = groups.value.find(g => g.name === target)
+    if (!group) notify('未找到对应分组', 'error')
+    return group ?? null
+  }
+
+  function rejectRemote(group: Group): boolean {
+    if (!isRemoteGroup(group.name)) return false
+    notify('远程订阅分组只读，条目由订阅同步维护', 'info')
+    return true
+  }
+
+  /** 域名按 hosts 语义比较：去空白、不区分大小写。 */
+  function sameDomain(a: string, b: string): boolean {
+    return a.trim().toLowerCase() === b.trim().toLowerCase()
+  }
+
+  /**
+   * 定位分组里的真实条目：优先对象本身，其次按域名 + IP 匹配。
+   * 始终返回数组里的那一个（响应式代理），调用方传入原始对象时也能与遍历结果按身份比较。
+   */
+  function locateHost(group: Group, host: HostEntry): HostEntry | undefined {
+    const index = group.hosts.indexOf(host)
+    return index !== -1 ? group.hosts[index] : findHostEntry(group, host)
+  }
+
+  function entryKey(prefix: string, group: Group, host: HostEntry): string {
+    return `${prefix}:${group.name}:${host.domain.trim().toLowerCase()}:${host.ip.trim()}`
   }
 
   // ===== 远程数据源同步 =====
@@ -243,7 +292,6 @@ export function useHostsData(notify: NotifyFunction) {
           selectedGroup.value = groups.value[0].name
         }
         updateGlobalSwitchState(result)
-        notify('成功加载系统 Hosts 配置', 'success')
       } else {
         initializeEmptyGroups()
       }
@@ -349,17 +397,28 @@ export function useHostsData(notify: NotifyFunction) {
     isRemote: boolean
     url?: string
     hosts?: HostEntry[]
-  }) {
-    groups.value.push({
-      name: data.name,
+  }): Promise<boolean> {
+    const name = data.name.trim()
+    if (!name) {
+      notify('分组名称不能为空', 'error')
+      return false
+    }
+    if (groups.value.some(g => g.name === name)) {
+      notify('已存在同名分组', 'error')
+      return false
+    }
+
+    const created: Group = {
+      name,
       hosts: data.hosts || [],
-    })
+    }
+    groups.value.push(created)
 
     // 远程数据源持久化，供后续自动/手动同步
     let sourceSaved = false
     if (data.isRemote && data.url) {
       const source: HostsSource = {
-        name: data.name,
+        name,
         url: data.url,
         lastSyncedAt: Math.floor(Date.now() / 1000),
       }
@@ -374,149 +433,230 @@ export function useHostsData(notify: NotifyFunction) {
 
     try {
       await debouncedUpdateHosts()
-      selectedGroup.value = data.name
+      selectedGroup.value = name
       notify('分组添加成功', 'success')
+      return true
     } catch (error) {
       console.error('添加分组失败:', error)
       notify(`添加失败: ${(error as Error).message}`, 'error')
-      groups.value.pop()
+      // 按对象回滚：期间若有别的分组变化，不会误删它们追加的分组
+      const index = groups.value.indexOf(created)
+      if (index !== -1) groups.value.splice(index, 1)
       if (sourceSaved) {
         try {
-          remoteSources.value = await removeHostsSource(data.name)
+          remoteSources.value = await removeHostsSource(name)
         } catch (rollbackError) {
           console.error('回滚远程数据源失败:', rollbackError)
         }
       }
+      return false
     }
   }
 
-  async function addHost(data: { groupName: string; ip: string; domain: string }) {
-    const group = groups.value.find((g: Group) => g.name === data.groupName)
-    if (!group) {
-      notify('未找到对应分组', 'error')
-      return
-    }
+  async function addHost(data: {
+    groupName: string
+    ip: string
+    domain: string
+    /** 与 IP、域名一次写入的启用状态；缺省为启用（与旧行为一致）。 */
+    enabled?: boolean
+  }): Promise<HostMutationResult> {
+    const group = resolveGroup(data.groupName)
+    if (!group) return MUTATION_REJECTED
+    if (rejectRemote(group)) return MUTATION_REJECTED
 
-    const domainExists = group.hosts.some(host => host.domain === data.domain)
-    if (domainExists) {
+    const domain = data.domain.trim()
+    const ip = data.ip.trim()
+    if (!domain || !ip) {
+      notify('IP 和域名不能为空', 'error')
+      return MUTATION_REJECTED
+    }
+    // 域名重复只拒绝新增，绝不改动已有的那一行
+    if (group.hosts.some(host => sameDomain(host.domain, domain))) {
       notify('该域名已存在于当前分组中', 'error')
-      return
+      return MUTATION_REJECTED
     }
 
-    group.hosts.push({
-      domain: data.domain,
-      ip: data.ip,
-      disabled: false,
-    })
+    const key = `add:${group.name}:${domain.toLowerCase()}`
+    if (!beginMutation(key)) return MUTATION_REJECTED
 
+    const entry: HostEntry = { domain, ip, disabled: data.enabled === false }
+    group.hosts.push(entry)
     try {
-      selectedGroup.value = data.groupName
       await debouncedUpdateHosts()
+      updateGlobalSwitchState(groups.value)
       notify('条目添加成功', 'success')
+      return { ok: true, host: entry }
     } catch (error) {
       console.error('添加条目失败', error)
       notify(`添加失败: ${(error as Error).message}`, 'error')
-      group.hosts.pop()
+      // 按对象回滚到原位置，不误删期间其他变更追加的条目
+      const index = group.hosts.indexOf(entry)
+      if (index !== -1) group.hosts.splice(index, 1)
+      return MUTATION_REJECTED
+    } finally {
+      endMutation(key)
     }
   }
 
-  async function editHost(data: { originalHost: HostEntry; ip: string; domain: string }) {
-    const group = getCurrentGroup()
-    if (!group) return
+  async function editHost(data: {
+    originalHost: HostEntry
+    ip: string
+    domain: string
+    /** 编辑器打开时的分组；切分组后不会把改动提交到新分组。缺省为当前分组。 */
+    groupName?: string
+    /** 与 IP、域名一次写入的启用状态；缺省保持原状态。 */
+    enabled?: boolean
+  }): Promise<HostMutationResult> {
+    const group = resolveGroup(data.groupName)
+    if (!group) return MUTATION_REJECTED
+    if (rejectRemote(group)) return MUTATION_REJECTED
 
-    const hostEntry = findHostEntry(group, data.originalHost)
-    if (!hostEntry) {
-      notify('未找到要编辑的条目', 'error')
-      return
-    }
+    // 先挡住在途的重复触发（保存期间双击），再定位条目：第一次已把原条目替换掉，
+    // 否则第二次会报「未找到要编辑的条目」误导用户。
+    const key = entryKey('edit', group, data.originalHost)
+    if (!beginMutation(key)) return MUTATION_REJECTED
+    try {
+      const entry = locateHost(group, data.originalHost)
+      if (!entry) {
+        notify('未找到要编辑的条目', 'error')
+        return MUTATION_REJECTED
+      }
 
-    if (data.domain !== data.originalHost.domain) {
-      const domainExists = group.hosts.some(
-        host => host.domain === data.domain && host !== hostEntry
-      )
-      if (domainExists) {
+      const domain = data.domain.trim()
+      const ip = data.ip.trim()
+      if (!domain || !ip) {
+        notify('IP 和域名不能为空', 'error')
+        return MUTATION_REJECTED
+      }
+      if (group.hosts.some(host => host !== entry && sameDomain(host.domain, domain))) {
         notify('该域名已存在于当前分组中', 'error')
-        return
-      }
-    }
-
-    const isDisabled = hostEntry.disabled
-    const index = group.hosts.indexOf(hostEntry)
-    if (index !== -1) {
-      group.hosts.splice(index, 1)
-    }
-
-    group.hosts.push({
-      domain: data.domain,
-      ip: data.ip,
-      disabled: isDisabled,
-    })
-
-    try {
-      await debouncedUpdateHosts()
-      notify('条目编辑成功', 'success')
-    } catch (error) {
-      console.error('更新状态失败', error)
-      notify(`更新状态失败: ${(error as Error).message}`, 'error')
-    }
-  }
-
-  async function updateHostStatus(host: HostEntry, enabled?: boolean) {
-    const group = getCurrentGroup()
-    if (!group) return
-
-    const hostEntry = findHostEntry(group, host)
-    if (!hostEntry) return
-
-    const isEnabled = enabled ?? !hostEntry.disabled
-    updateHostEntryStatus(hostEntry, isEnabled)
-
-    try {
-      await debouncedUpdateHosts()
-      notify(isEnabled ? '条目已启用' : '条目已禁用', isEnabled ? 'success' : 'info')
-    } catch (error) {
-      console.error('更新状态失败', error)
-      notify(`更新状态失败: ${(error as Error).message}`, 'error')
-      hostEntry.disabled = !isEnabled
-    }
-  }
-
-  async function confirmDeleteHost(host: HostEntry) {
-    const group = getCurrentGroup()
-    if (!group) return
-
-    const index = findHostIndex(group, host)
-
-    if (index !== -1) {
-      group.hosts.splice(index, 1)
-
-      if (group.hosts.length === 0) {
-        const groupIndex = groups.value.findIndex((g: Group) => g.name === group.name)
-        if (groupIndex !== -1) {
-          groups.value.splice(groupIndex, 1)
-          if (groups.value.length > 0) {
-            selectedGroup.value = groups.value[0].name
-          } else {
-            selectedGroup.value = ''
-          }
-          // 分组被清空删除时，同步移除远程数据源
-          if (remoteSources.value.some((s: HostsSource) => s.name === group.name)) {
-            try {
-              remoteSources.value = await removeHostsSource(group.name)
-            } catch (error) {
-              console.error('移除远程数据源失败:', error)
-            }
-          }
-        }
+        return MUTATION_REJECTED
       }
 
+      // 原位替换：条目不挪到末尾；IP、域名与启用状态只触发一次写入
+      const index = group.hosts.indexOf(entry)
+      const next: HostEntry = {
+        domain,
+        ip,
+        disabled: data.enabled === undefined ? entry.disabled : !data.enabled,
+      }
+      group.hosts.splice(index, 1, next)
       try {
         await debouncedUpdateHosts()
-        notify('条目已删除', 'info')
+        updateGlobalSwitchState(groups.value)
+        notify('条目编辑成功', 'success')
+        return { ok: true, host: next }
+      } catch (error) {
+        console.error('更新条目失败', error)
+        notify(`更新失败: ${(error as Error).message}`, 'error')
+        // 只在该位置仍是本次替换结果时还原，不覆盖期间别的变更
+        if (group.hosts.indexOf(next) === index) group.hosts.splice(index, 1, entry)
+        return MUTATION_REJECTED
+      }
+    } finally {
+      endMutation(key)
+    }
+  }
+
+  async function updateHostStatus(
+    host: HostEntry,
+    enabled?: boolean,
+    groupName?: string
+  ): Promise<HostMutationResult> {
+    const group = resolveGroup(groupName)
+    if (!group) return MUTATION_REJECTED
+    if (rejectRemote(group)) return MUTATION_REJECTED
+
+    return applyLocalStatus(group, host, enabled)
+  }
+
+  // A subscription owns its address and domain. Match the exact mapping before
+  // changing its local enabled flag, since a refresh may have replaced the row.
+  async function setSubscriptionOverride(
+    groupName: string,
+    domain: string,
+    ip: string,
+    enabled: boolean
+  ): Promise<HostMutationResult> {
+    const group = resolveGroup(groupName)
+    if (!group || !isRemoteGroup(groupName)) return MUTATION_REJECTED
+    const host = group.hosts.find(row => row.domain === domain && row.ip === ip)
+    if (!host) return MUTATION_REJECTED
+    return applyLocalStatus(group, host, enabled)
+  }
+
+  async function applyLocalStatus(
+    group: Group,
+    host: HostEntry,
+    enabled?: boolean
+  ): Promise<HostMutationResult> {
+    const key = entryKey('status', group, host)
+    if (!beginMutation(key)) return MUTATION_REJECTED
+    try {
+      const hostEntry = locateHost(group, host)
+      if (!hostEntry) return MUTATION_REJECTED
+
+      const isEnabled = enabled ?? !hostEntry.disabled
+      const wasDisabled = hostEntry.disabled
+      updateHostEntryStatus(hostEntry, isEnabled)
+      try {
+        await debouncedUpdateHosts()
+        updateGlobalSwitchState(groups.value)
+        notify(isEnabled ? '条目已启用' : '条目已禁用', isEnabled ? 'success' : 'info')
+        return { ok: true, host: hostEntry }
+      } catch (error) {
+        console.error('更新状态失败', error)
+        notify(`更新状态失败: ${(error as Error).message}`, 'error')
+        hostEntry.disabled = wasDisabled
+        return MUTATION_REJECTED
+      }
+    } finally {
+      endMutation(key)
+    }
+  }
+
+  async function confirmDeleteHost(
+    host: HostEntry,
+    groupName?: string
+  ): Promise<HostMutationResult> {
+    const group = resolveGroup(groupName)
+    if (!group) return MUTATION_REJECTED
+    if (rejectRemote(group)) return MUTATION_REJECTED
+
+    const key = entryKey('delete', group, host)
+    if (!beginMutation(key)) return MUTATION_REJECTED
+    try {
+      const hostEntry = locateHost(group, host)
+      const hostIndex = hostEntry ? group.hosts.indexOf(hostEntry) : -1
+      if (!hostEntry || hostIndex === -1) return MUTATION_REJECTED
+
+      group.hosts.splice(hostIndex, 1)
+      // 分组被删空时整组移除；记下位置与选中项，失败时原样放回
+      const groupIndex = groups.value.indexOf(group)
+      const groupRemoved = group.hosts.length === 0
+      const wasSelected = selectedGroup.value === group.name
+      if (groupRemoved) {
+        groups.value.splice(groupIndex, 1)
+        selectedGroup.value = groups.value[0]?.name ?? ''
+      }
+      try {
+        await debouncedUpdateHosts()
       } catch (error) {
         console.error('删除条目失败', error)
         notify(`删除失败: ${(error as Error).message}`, 'error')
+        group.hosts.splice(hostIndex, 0, hostEntry)
+        if (groupRemoved) {
+          groups.value.splice(Math.min(groupIndex, groups.value.length), 0, group)
+          if (wasSelected) selectedGroup.value = group.name
+        }
+        return MUTATION_REJECTED
       }
+
+      updateGlobalSwitchState(groups.value)
+      notify('条目已删除', 'info')
+      return { ok: true, host: hostEntry }
+    } finally {
+      endMutation(key)
     }
   }
 
@@ -633,6 +773,7 @@ export function useHostsData(notify: NotifyFunction) {
     syncingSource,
 
     // Actions
+    isRemoteGroup,
     loadSystemHosts,
     handleHostsSwitch,
     initializeDefaultConfig,
@@ -640,6 +781,7 @@ export function useHostsData(notify: NotifyFunction) {
     addHost,
     editHost,
     updateHostStatus,
+    setSubscriptionOverride,
     confirmDeleteHost,
     deleteGroup,
     renameGroup,

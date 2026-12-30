@@ -5,73 +5,72 @@
     persistent
     @update:model-value="v => !v && requestClose()"
   >
-    <v-card class="add-sub-dialog">
-      <div class="dialog-decorator"></div>
-
-      <v-card-title class="console-title-bar">
-        <span class="dialog-icon">◈</span>
-        <span class="dialog-title">{{ $t('podcast.addSubscription') }}</span>
-        <v-spacer />
+    <div class="add-sub-sheet">
+      <!-- 头部（Sub.dc.html：标题 + 副标题 + 返回） -->
+      <div class="sheet-head">
+        <div class="sheet-heading">
+          <h2>{{ $t('desktop.pod.addTitle') }}</h2>
+          <small>{{ $t('desktop.pod.addSubtitle') }}</small>
+        </div>
         <button
           type="button"
-          class="close-btn"
+          class="pod-icon-btn"
           :aria-label="$t('common.close')"
-          :disabled="resolving"
+          :disabled="resolving || submitting"
           @click="requestClose"
         >
-          <v-icon :icon="mdiClose" size="16" aria-hidden="true" />
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5L19 19M5 19L19 5" /></svg>
         </button>
-      </v-card-title>
+      </div>
 
-      <v-card-text class="dialog-body">
-        <!-- 分段切换：粘贴链接 / OPML 文件 -->
-        <div class="segmented" role="tablist">
+      <div class="sheet-body">
+        <!-- Tabs（Sub.dc.html：RSS 地址 / 导入 OPML） -->
+        <div class="tabs" role="tablist">
           <button
             v-for="opt in modes"
             :key="opt.value"
             type="button"
             role="tab"
-            class="segment"
-            :class="{ active: mode === opt.value }"
+            class="tab"
+            :class="{ selected: mode === opt.value }"
             :aria-selected="mode === opt.value"
             @click="switchMode(opt.value)"
           >
-            <v-icon :icon="opt.icon" size="15" aria-hidden="true" />
+            <svg v-if="opt.value === 'paste'" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M15 15L21 21" /></svg>
+            <svg v-else aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3H14L19 8V21H5ZM14 3V8H19M9 12H15M9 16H14" /></svg>
             <span>{{ opt.label }}</span>
           </button>
         </div>
 
-        <!-- 粘贴链接模式 -->
-        <div v-if="mode === 'paste'" class="paste-pane">
+        <!-- RSS 地址 -->
+        <div v-if="mode === 'paste'" class="rss-pane">
           <label class="field-label" for="feed-url-input">
-            {{ $t('podcast.feedUrlLabel') }}
+            {{ $t('desktop.pod.feedUrlLabel') }}
           </label>
-          <div class="input-wrapper url-input" :class="{ 'has-error': urlError }">
-            <span class="input-prefix">URL</span>
-            <input
-              id="feed-url-input"
-              ref="urlInputRef"
-              v-model="feedUrl"
-              type="text"
-              class="console-input with-prefix mono"
-              :placeholder="$t('podcast.feedUrlPlaceholder')"
-              autocomplete="off"
-              spellcheck="false"
-              :disabled="resolving"
-              @keydown.enter.prevent="resolveNow"
-              @input="onUrlInput"
-            />
-          </div>
+          <input
+            id="feed-url-input"
+            ref="urlInputRef"
+            v-model="feedUrl"
+            type="text"
+            class="url-input"
+            :class="{ 'has-error': urlError }"
+            :placeholder="t('podcast.feedUrlPlaceholder')"
+            autocomplete="off"
+            spellcheck="false"
+            :disabled="resolving"
+            @keydown.enter.prevent="resolveNow"
+            @input="onUrlInput"
+          />
 
           <!-- 状态行 -->
           <div v-if="statusLine" class="status-line" :class="statusKind">
-            <v-icon v-if="statusKind === 'ok'" :icon="mdiCheck" size="13" aria-hidden="true" />
-            <v-icon v-else-if="statusKind === 'loading'" :icon="mdiLoading" size="13" class="spinning" aria-hidden="true" />
-            <v-icon v-else :icon="mdiAlertCircleOutline" size="13" aria-hidden="true" />
+            <svg v-if="statusKind === 'ok'" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12L10 18 20 6" /></svg>
+            <svg v-else-if="statusKind === 'loading'" aria-hidden="true" class="spinning" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11A8 8 0 1 0 19 16M20 4V11H13" /></svg>
+            <svg v-else-if="statusKind === 'error'" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3L22 20H2ZM12 10V14M12 17H12.01" /></svg>
             <span>{{ statusLine }}</span>
           </div>
 
-          <!-- 预览卡 / skeleton -->
+          <!-- 预览卡 / skeleton（Sub.dc.html .box 预览） -->
           <div v-if="resolving" class="preview-card skeleton">
             <div class="skel cover"></div>
             <div class="skel-lines">
@@ -81,45 +80,49 @@
             </div>
           </div>
           <div v-else-if="resolvedSub" class="preview-card">
-            <v-img
-              :src="resolvedSub.image_url"
-              width="76"
-              height="76"
-              cover
-              class="preview-cover"
-              alt=""
-            >
-              <template #placeholder>
-                <div class="skel cover-small"></div>
-              </template>
-            </v-img>
+            <span class="preview-cover">
+              <img v-if="resolvedSub.image_url" :src="resolvedSub.image_url" alt="" />
+              <span v-else class="preview-cover-fallback" aria-hidden="true">📻</span>
+            </span>
             <div class="preview-info">
-              <div class="preview-title">{{ resolvedSub.title }}</div>
-              <div class="preview-meta">
+              <h3 class="preview-title">{{ resolvedSub.title }}</h3>
+              <small class="preview-meta">
                 <span v-if="resolvedSub.author">{{ resolvedSub.author }}</span>
-                <span v-if="resolvedSub.author && resolvedSub.pay_type !== 'FREE'" class="dot">·</span>
+                <span v-if="resolvedSub.author && resolvedSub.pay_type !== 'FREE'">·</span>
                 <span v-if="resolvedSub.pay_type !== 'FREE'" class="paid-badge">
                   {{ $t('podcast.paidEpisodes', { count: resolvedSub.paid_episode_count }) }}
                 </span>
-              </div>
-              <div class="preview-rss mono">{{ shorten(resolvedSub.rss_url, 52) }}</div>
+              </small>
+              <small class="preview-rss mono">{{ shorten(resolvedSub.rss_url, 52) }}</small>
             </div>
             <span class="free-badge" :class="{ paid: resolvedSub.pay_type !== 'FREE' }">
               {{ resolvedSub.pay_type === 'FREE' ? 'FREE' : $t('podcast.paid') }}
             </span>
           </div>
 
-          <!-- 帮助链接 -->
-          <div class="help-row">
+          <!-- 帮助 + 预览按钮（设计稿 between 行） -->
+          <div class="between-row">
             <a class="help-link" href="#" @click.prevent="openRssHelp">
               {{ $t('podcast.howToFindRss') }}
             </a>
+            <button
+              type="button"
+              class="pod-btn outline"
+              :disabled="!feedUrl.trim() || resolving"
+              @click="resolveNow"
+            >
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" :class="{ spinning: resolving }"><path d="M20 11A8 8 0 1 0 19 16M20 4V11H13" /></svg>
+              <span>{{ resolving ? t('desktop.pod.previewing') : t('desktop.pod.previewButton') }}</span>
+            </button>
           </div>
         </div>
 
-        <!-- OPML 文件模式 -->
+        <!-- OPML 导入 -->
         <div v-else class="opml-pane">
-          <div class="dialog-instruction">{{ $t('podcast.selectOpml') }}</div>
+          <div class="quiet">
+            <b>{{ $t('desktop.pod.opmlHeading') }}</b>
+            <p>{{ $t('desktop.pod.opmlBody') }}</p>
+          </div>
           <div class="input-wrapper">
             <v-file-input
               v-model="opmlFile"
@@ -134,36 +137,23 @@
           </div>
           <OpmlExportGuide />
         </div>
-      </v-card-text>
+      </div>
 
-      <v-card-actions class="console-card-actions">
-        <v-spacer />
-        <button type="button" class="console-btn" :disabled="resolving" @click="requestClose">
+      <!-- 底部动作 -->
+      <div class="sheet-actions">
+        <button type="button" class="pod-btn outline" :disabled="resolving || submitting" @click="requestClose">
           {{ $t('common.cancel') }}
         </button>
-        <button
-          type="button"
-          class="console-btn primary"
-          :disabled="!canSubmit"
-          @click="submit"
-        >
-          <span v-if="submitting" class="btn-icon spinning">↻</span>
+        <button type="button" class="pod-btn primary" :disabled="!canSubmit" @click="submit">
+          <svg v-if="submitting" aria-hidden="true" class="spinning" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11A8 8 0 1 0 19 16M20 4V11H13" /></svg>
           <span>{{ submitLabel }}</span>
         </button>
-      </v-card-actions>
-    </v-card>
+      </div>
+    </div>
   </v-dialog>
 </template>
 
 <script setup lang="ts">
-import {
-  mdiAlertCircleOutline,
-  mdiCheck,
-  mdiClose,
-  mdiFileDocumentOutline,
-  mdiLinkVariant,
-  mdiLoading,
-} from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -200,8 +190,8 @@ const opmlError = ref('')
 const urlInputRef = ref<HTMLInputElement | null>(null)
 
 const modes = computed(() => [
-  { value: 'paste' as Mode, label: t('podcast.pasteLink'), icon: mdiLinkVariant },
-  { value: 'opml' as Mode, label: t('podcast.opmlFileTab'), icon: mdiFileDocumentOutline },
+  { value: 'paste' as Mode, label: t('desktop.pod.tabRss') },
+  { value: 'opml' as Mode, label: t('desktop.pod.tabOpml') },
 ])
 
 const isXiaoyuzhou = (u: string) => u.includes('xiaoyuzhoufm.com')
@@ -269,8 +259,9 @@ function onUrlInput() {
 }
 
 async function resolveNow() {
+  cancelPreview()
   const url = feedUrl.value.trim()
-  if (!url || resolving.value) return
+  if (!props.modelValue || mode.value !== 'paste' || !url || resolving.value) return
 
   urlError.value = ''
   resolvedSub.value = null
@@ -288,13 +279,16 @@ async function resolveNow() {
 }
 
 // 粘贴链接后自动校验（去掉常见前后空白即触发）
-let autoResolveTimer: ReturnType<typeof setTimeout> | null = null
-watch(feedUrl, v => {
-  if (mode.value !== 'paste') return
-  const url = v.trim()
-  if (!/^https?:\/\//.test(url)) return
-  if (autoResolveTimer) clearTimeout(autoResolveTimer)
+let autoResolveTimer: ReturnType<typeof setTimeout> | undefined
+function cancelPreview() {
+  clearTimeout(autoResolveTimer)
+  autoResolveTimer = undefined
+}
+
+watch([feedUrl, mode, () => props.modelValue], ([value, tab, open], _, onCleanup) => {
+  if (!open || tab !== 'paste' || resolvedSub.value || !/^https?:\/\//i.test(value.trim())) return
   autoResolveTimer = setTimeout(resolveNow, 400)
+  onCleanup(cancelPreview)
 })
 
 async function submit() {
@@ -371,99 +365,152 @@ watch(
 </script>
 
 <style scoped>
-.add-sub-dialog {
-  background: var(--bg-elevated) !important;
+.add-sub-sheet {
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  background: var(--bg-elevated);
   border: 1px solid var(--border);
-  border-radius: var(--radius-dialog) !important;
+  border-radius: 16px;
   overflow: hidden;
-  box-shadow: var(--shadow-dialog);
-  position: relative;
+  box-shadow: var(--shadow-dialog, 0 18px 48px rgb(var(--ink-rgb) / 0.28));
 }
 
-.dialog-decorator {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: linear-gradient(90deg, transparent, var(--accent), transparent);
-  opacity: 0.6;
-  z-index: 1;
+.sheet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 4px;
 }
 
-.dialog-body {
+.sheet-heading h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.3px;
+  color: var(--text);
+}
+
+.sheet-heading small {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-muted);
+}
+
+.pod-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background var(--motion-fast), color var(--motion-fast);
+}
+
+.pod-icon-btn:hover {
+  background: var(--bg-elevated-2);
+  color: var(--text);
+}
+
+.pod-icon-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.sheet-body {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 16px 20px 8px !important;
+  gap: 14px;
+  padding: 12px 20px 6px;
 }
 
-/* 分段控件 */
-.segmented {
+/* Tabs */
+.tabs {
   display: flex;
-  gap: 6px;
+  gap: 22px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 2px;
 }
 
-.segment {
-  flex: 1;
-  min-height: 44px;
+.tab {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
-  font-family: var(--jedi-font-ui);
+  gap: 7px;
+  padding: 0 2px 9px;
+  font: inherit;
   font-size: 13px;
   font-weight: 500;
   color: var(--text-muted);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
   cursor: pointer;
-  transition: all var(--motion-fast) var(--ease-out);
+  transition: color var(--motion-fast), border-color var(--motion-fast);
 }
 
-.segment:hover {
-  color: var(--text);
-  background: var(--bg-elevated-2);
+.tab:hover {
+  color: var(--accent);
+  background: transparent;
 }
 
-.segment.active {
-  color: var(--on-accent);
-  background: var(--accent);
-  border-color: var(--accent);
+.tab.selected {
+  color: var(--accent);
+  background: transparent;
+  border-bottom-color: var(--accent);
+  font-weight: 600;
 }
 
-/* 粘贴模式 */
-.paste-pane,
-.opml-pane {
+.tab:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.55);
+  outline-offset: 3px;
+}
+
+/* RSS pane */
+.rss-pane {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
 .field-label {
-  display: flex;
-  align-items: center;
-  color: rgb(var(--text-rgb) / 0.7);
   font-size: 12px;
-  letter-spacing: 1px;
+  font-weight: 600;
+  color: var(--text-muted);
 }
 
 .url-input {
-  min-height: 44px;
-  transition: border-color var(--motion-fast);
+  min-height: 42px;
+  padding: 9px 13px;
+  font: inherit;
+  font-family: var(--jedi-font-mono);
+  font-size: 12.5px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  outline: none;
+  transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
+}
+
+.url-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.16);
 }
 
 .url-input.has-error {
   border-color: var(--danger);
 }
 
-.mono {
-  font-family: var(--jedi-font-mono);
-  font-size: 12px;
+.url-input:disabled {
+  opacity: 0.6;
 }
 
-/* 状态行 */
 .status-line {
   display: flex;
   align-items: center;
@@ -473,9 +520,17 @@ watch(
   line-height: 1.6;
 }
 
-.status-line.ok { color: var(--success); }
-.status-line.error { color: var(--danger); }
-.status-line.loading { color: var(--accent); }
+.status-line.ok {
+  color: var(--success);
+}
+
+.status-line.error {
+  color: var(--danger);
+}
+
+.status-line.loading {
+  color: var(--accent);
+}
 
 /* 预览卡 */
 .preview-card {
@@ -483,8 +538,8 @@ watch(
   gap: 14px;
   padding: 14px;
   background: var(--bg);
-  border: 1px solid rgb(var(--accent-rgb) / 0.25);
-  border-radius: var(--radius-panel);
+  border: 1px solid rgb(var(--accent-rgb) / 0.3);
+  border-radius: 14px;
   align-items: center;
 }
 
@@ -493,9 +548,27 @@ watch(
 }
 
 .preview-cover {
-  border-radius: 10px;
-  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
   flex-shrink: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated-2);
+}
+
+.preview-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.preview-cover-fallback {
+  font-size: 26px;
+  opacity: 0.6;
 }
 
 .preview-info {
@@ -503,10 +576,11 @@ watch(
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .preview-title {
+  margin: 0;
   font-size: 15px;
   font-weight: 600;
   color: var(--text);
@@ -526,8 +600,6 @@ watch(
   overflow: hidden;
 }
 
-.dot { color: var(--text-subtle); }
-
 .paid-badge {
   color: var(--warning);
 }
@@ -540,22 +612,26 @@ watch(
   text-overflow: ellipsis;
 }
 
+.mono {
+  font-family: var(--jedi-font-mono);
+}
+
 .free-badge {
   font-family: var(--jedi-font-mono);
   font-size: 10px;
   letter-spacing: 1px;
   color: var(--success);
-  border: 1px solid rgb(var(--success-rgb) / 0.35);
-  background: rgb(var(--success-rgb) / 0.1);
-  border-radius: 4px;
+  border: 1px solid rgb(var(--success-rgb, 32 138 60) / 0.35);
+  background: rgb(var(--success-rgb, 32 138 60) / 0.1);
+  border-radius: 6px;
   padding: 4px 8px;
   flex-shrink: 0;
 }
 
 .free-badge.paid {
   color: var(--warning);
-  border-color: rgb(var(--warning-rgb) / 0.35);
-  background: rgb(var(--warning-rgb) / 0.1);
+  border-color: rgb(var(--warning-rgb, 164 103 4) / 0.35);
+  background: rgb(var(--warning-rgb, 164 103 4) / 0.1);
 }
 
 /* skeleton 动画 */
@@ -565,29 +641,52 @@ watch(
   animation: skel-pulse 1.4s ease-in-out infinite;
 }
 
-.skel.cover { width: 76px; height: 76px; border-radius: 10px; flex-shrink: 0; }
-.skel.cover-small { width: 76px; height: 76px; }
-.skel-lines { flex: 1; display: flex; flex-direction: column; gap: 10px; }
-.skel.l1 { height: 16px; width: 55%; }
-.skel.l2 { height: 12px; width: 75%; }
-.skel.l3 { height: 11px; width: 90%; }
+.skel.cover {
+  width: 72px;
+  height: 72px;
+  border-radius: 12px;
+  flex-shrink: 0;
+}
+
+.skel-lines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.skel.l1 {
+  height: 16px;
+  width: 55%;
+}
+
+.skel.l2 {
+  height: 12px;
+  width: 75%;
+}
+
+.skel.l3 {
+  height: 11px;
+  width: 90%;
+}
 
 @keyframes skel-pulse {
-  0%, 100% { opacity: 0.45; }
-  50% { opacity: 0.9; }
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.9;
+  }
 }
 
-.spinning {
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-.help-row {
+/* 帮助 + 预览行 */
+.between-row {
   display: flex;
-  justify-content: flex-start;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .help-link {
@@ -600,23 +699,134 @@ watch(
   text-decoration: underline;
 }
 
-.close-btn {
-  background: none;
-  border: none;
-  color: rgb(var(--text-rgb) / 0.5);
-  cursor: pointer;
-  padding: 4px 8px;
-  display: grid;
-  place-items: center;
+/* OPML pane */
+.opml-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
-.close-btn:hover {
-  color: var(--danger);
+.quiet {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 14px 16px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
 }
 
-.dialog-instruction {
+.quiet b {
+  font-size: 14px;
+  color: var(--text);
+}
+
+.quiet p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.7;
   color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.8;
+}
+
+.input-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.console-file-input {
+  flex: 1;
+}
+
+.console-file-input :deep(.v-file-input__text) {
+  color: var(--accent) !important;
+  font-family: var(--jedi-font-mono) !important;
+  font-size: 12px !important;
+}
+
+.console-file-input :deep(.v-field__input) {
+  padding: 0 !important;
+}
+
+.console-file-input :deep(.v-label) {
+  color: var(--text-subtle) !important;
+  font-family: var(--jedi-font-mono) !important;
+  font-size: 10px !important;
+  letter-spacing: 1px;
+}
+
+/* 动作区 */
+.sheet-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 12px 20px 18px;
+}
+
+.pod-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 16px;
+  font: inherit;
+  font-size: 13px;
+  border: 0;
+  border-radius: 10px;
+  cursor: pointer;
+  color: var(--text);
+  background: transparent;
+  transition: background var(--motion-fast), color var(--motion-fast), border-color var(--motion-fast), filter var(--motion-fast);
+}
+
+.pod-btn:hover {
+  background: rgb(var(--accent-rgb) / 0.1);
+  color: var(--accent);
+}
+
+.pod-btn.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.pod-btn.primary:hover {
+  background: var(--accent-hover, var(--accent));
+  color: var(--on-accent);
+  filter: brightness(0.95);
+}
+
+.pod-btn.outline {
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.pod-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.pod-btn:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.55);
+  outline-offset: 1px;
+}
+
+.spinning {
+  animation: pod-spin 1s linear infinite;
+}
+
+@keyframes pod-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skel,
+  .spinning {
+    animation: none;
+  }
 }
 </style>

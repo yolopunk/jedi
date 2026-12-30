@@ -3,7 +3,7 @@
 
 use crate::agent::detector::{detect_agents, DetectorState};
 use crate::agent::procman::{agent_proc_kill, agent_proc_spawn, agent_proc_stdin, ProcManState};
-use crate::api::agent_fs::{file_exists, read_file, write_file};
+use crate::api::agent_fs::{file_exists, read_file, workspace_is_directory, write_file};
 use crate::api::agents::{
   delete_agent_group, list_agent_groups, save_agent_group, AgentGroupManagerState,
 };
@@ -69,7 +69,8 @@ use crate::api::screenshot::{
 };
 use crate::api::screenshot_ocr::{screenshot_copy_text, screenshot_ocr};
 use crate::api::screenshot_record::{
-  start_region_record, stop_region_record, toggle_region_record_pause, RecordState,
+  hide_recording_controls, start_region_record, stop_region_record, toggle_region_record_pause,
+  RecordState,
 };
 use crate::api::skills::{
   skill_stats_clear, skill_stats_list, skill_stats_save, skills_delete, skills_list, skills_read,
@@ -94,6 +95,28 @@ mod api;
 mod config;
 mod mcp;
 mod utils;
+
+fn capture_shortcut_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+  tauri_plugin_global_shortcut::Builder::new()
+    .with_handler(|app, shortcut, event| {
+      use tauri_plugin_global_shortcut::ShortcutState;
+      if event.state != ShortcutState::Pressed {
+        return;
+      }
+      // 插件对每个快捷键都会调用这个全局 handler（滚动模式的 Space/Enter/Esc
+      // 也会走到这里），必须只认当前截图快捷键，否则会误触发新一轮截图。
+      if !crate::api::screenshot::is_capture_hotkey(app, shortcut) {
+        return;
+      }
+      let app = app.clone();
+      tauri::async_runtime::spawn(async move {
+        if let Err(e) = crate::api::screenshot::begin_capture(app.clone()).await {
+          eprintln!("screenshot begin failed: {}", e);
+        }
+      });
+    })
+    .build()
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
   // Outbound MCP server mode: `jedi --mcp-server` runs a stdio MCP server that
@@ -158,27 +181,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     .plugin(tauri_plugin_clipboard_manager::init())
     .plugin(tauri_plugin_dialog::init())
     // 全局快捷键触发截图；具体快捷键在 setup 中注册
-    .plugin(
-      tauri_plugin_global_shortcut::Builder::new()
-        .with_handler(|app, shortcut, event| {
-          use tauri_plugin_global_shortcut::ShortcutState;
-          if event.state != ShortcutState::Pressed {
-            return;
-          }
-          // 插件对每个快捷键都会调用这个全局 handler（滚动模式的 Space/Enter/Esc
-          // 也会走到这里），必须只认当前截图快捷键，否则会误触发新一轮截图。
-          if !crate::api::screenshot::is_capture_hotkey(app, shortcut) {
-            return;
-          }
-          let app = app.clone();
-          tauri::async_runtime::spawn(async move {
-            if let Err(e) = crate::api::screenshot::begin_capture(app.clone()).await {
-              eprintln!("screenshot begin failed: {}", e);
-            }
-          });
-        })
-        .build(),
-    )
+    .plugin(capture_shortcut_plugin())
     .manage(SystemState {
       system: Mutex::new(System::new_all()),
       networks: Mutex::new(Networks::new_with_refreshed_list()),
@@ -250,28 +253,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.handle().clone(),
       ));
 
-      #[cfg(desktop)]
-      {
-        use tauri_plugin_autostart::MacosLauncher;
-        use tauri_plugin_autostart::ManagerExt;
-
-        let _ = app.handle().plugin(tauri_plugin_autostart::init(
-          MacosLauncher::LaunchAgent,
-          Some(vec!["--flag1", "--flag2"]),
-        ));
-
-        // Get the autostart manager
-        let autostart_manager = app.autolaunch();
-        // Enable autostart
-        let _ = autostart_manager.enable();
-        // Check enable state
-        match autostart_manager.is_enabled() {
-          Ok(enabled) => println!("registered for autostart? {}", enabled),
-          Err(e) => eprintln!("failed to check autostart status: {}", e),
-        }
-        // Disable autostart
-        let _ = autostart_manager.disable();
-      }
       Ok(())
     })
     .invoke_handler(tauri::generate_handler![
@@ -360,6 +341,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       read_file,
       write_file,
       file_exists,
+      workspace_is_directory,
       // Cross-session memory tool (AI agent)
       memory_save,
       memory_recall,
@@ -400,6 +382,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       start_region_record,
       stop_region_record,
       toggle_region_record_pause,
+      hide_recording_controls,
       screenshot_open_file,
       screenshot_delete,
       // Library extras: import / copy-to-clipboard / pin windows

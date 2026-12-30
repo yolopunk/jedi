@@ -18,6 +18,7 @@ dependencies = [
  "drag",
  "futures",
  "gray_matter",
+ "gtk",
  "image",
  "log",
  "mp4",

@@ -81,7 +81,7 @@ pub(super) fn show(
   owner: &tauri::WebviewWindow,
   monitor: (i32, i32, u32, u32),
   region: (u32, u32, u32, u32),
-) -> Result<(), String> {
+) -> Result<HWND, String> {
   let owner_hwnd = owner.hwnd().map_err(|e| e.to_string())?;
   let stroke = (2.0 * owner.scale_factor().unwrap_or(1.0)).round().max(2.0) as i32;
   let bounds = frame_bounds(monitor, region, stroke);
@@ -154,7 +154,7 @@ pub(super) fn show(
           io::Error::last_os_error()
         ));
       }
-      Ok(())
+      Ok(hwnd)
     })();
     if result.is_err() {
       DestroyWindow(hwnd);

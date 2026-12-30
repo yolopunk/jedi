@@ -493,57 +493,8 @@ impl HostsMcpServer {
       }
     };
 
-    // 分析原始 hosts 文件，提取非 Jedi 管理部分
-    let mut new_lines: Vec<String> = Vec::new();
-    let mut in_jedi_section = false;
-
-    for line in hosts_content.lines() {
-      let trimmed = line.trim_start();
-
-      // 检查是否进入 Jedi 管理部分
-      if trimmed.starts_with("# === JEDI HOSTS MANAGER ===") {
-        in_jedi_section = true;
-        continue;
-      }
-
-      // 检查是否离开 Jedi 管理部分
-      if trimmed.starts_with("# === END JEDI HOSTS MANAGER ===") {
-        in_jedi_section = false;
-        continue;
-      }
-
-      // 如果不在 Jedi 管理部分中，添加到非 Jedi 行
-      if !in_jedi_section {
-        new_lines.push(line.to_string());
-      }
-    }
-
-    // 添加 Jedi 管理部分
-    new_lines.push("# === JEDI HOSTS MANAGER ===".to_string());
-
-    for g in &groups {
-      // 创建分组标题
-      let group_name = g.name.clone();
-      new_lines.push(format!("# +{}+", group_name));
-
-      // 按域名排序显示
-      let mut sorted_hosts: Vec<HostEntry> = g.hosts.clone();
-      sorted_hosts.sort_by(|a, b| a.domain.cmp(&b.domain));
-
-      for host in sorted_hosts {
-        if host.disabled {
-          // 如果禁用，添加注释符号
-          new_lines.push(format!("# {} {}", host.ip, host.domain));
-        } else {
-          // 如果启用，正常显示
-          new_lines.push(format!("{} {}", host.ip, host.domain));
-        }
-      }
-    }
-
-    new_lines.push("# === END JEDI HOSTS MANAGER ===".to_string());
-
-    let new_content = new_lines.join("\n") + "\n";
+    let new_content =
+      crate::api::hosts::render_hosts_content(&hosts_content, &groups).map_err(McpError::Io)?;
 
     // 写入文件（无权限时走 UAC 一次性提权，与主界面行为一致）
     crate::api::hosts::write_hosts_content(&new_content, true)

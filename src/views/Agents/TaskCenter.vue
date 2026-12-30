@@ -1,41 +1,24 @@
 <template>
-  <AutomationPanel
-    v-if="taskCenter && store.initialized"
-    :groups="store.groups"
-    :initial-group-id="taskCenter.groupId"
-    :initial-text="taskCenter.text"
-    :initial-run-id="taskCenter.runId"
-    :entry-seq="taskCenterSeq"
-    @close="taskCenter = undefined"
-    @open-group="openGroup"
-  />
-  <v-dialog v-else-if="taskCenter" :model-value="true" max-width="420" @update:model-value="taskCenter = undefined">
-    <v-card class="pa-5">
-      <v-progress-linear v-if="store.loading" indeterminate />
-      <p v-else role="alert">{{ store.error || t('agents.loadFailed') }}</p>
-      <v-btn variant="text" @click="taskCenter = undefined">{{ t('common.cancel') }}</v-btn>
-    </v-card>
-  </v-dialog>
+  <!-- 任务中心入口桥：openTaskCenter 的所有入口都经这里路由到 /automation
+       独立页，自身没有任何可见 UI。指令文本入口直达 /automation/new，其余
+       （通知、报告行、纯列表）进列表页。入口状态由自动化页经 taskInbox 消费，
+       消费后 taskCenter 清空、本桥随之卸载。 -->
 </template>
 
 <script setup lang="ts">
-import { onMounted } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { taskCenter, taskCenterSeq } from '@/agent/taskInbox'
-import { useAgentsStore } from '@/stores/agents'
-import AutomationPanel from './AutomationPanel.vue'
 
-const { t } = useI18n()
 const router = useRouter()
-const store = useAgentsStore()
-onMounted(() => {
-  void store.init()
-})
-function openGroup(id: string) {
-  if (!store.groups.some(group => group.id === id)) return
-  store.selectGroup(id)
-  taskCenter.value = undefined
-  void router.push('/agents')
+
+// 以任务中心状态为源：App.vue 挂载本组件时入口已就位，immediate 立即跳转；
+// 页面已打开时的后续入口（重复通知等）同样经序号监听补一次路由兜底。
+function navigate() {
+  const target = taskCenter.value?.text.trim() ? '/automation/new' : '/automation'
+  void router.push(target).catch(() => {
+    // 路由未注册等导航失败不阻塞入口：状态仍在 taskInbox，页面可用时再消费。
+  })
 }
+watch(taskCenterSeq, navigate, { immediate: true })
 </script>

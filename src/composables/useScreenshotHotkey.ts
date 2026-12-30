@@ -7,11 +7,12 @@ export const DEFAULT_SCREENSHOT_HOTKEY = 'F1'
 const STORAGE_KEY = 'screenshotHotkey'
 
 /** 当前生效的快捷键（accelerator 形式，如 F1 / Ctrl+Alt+S） */
-const hotkey = ref(DEFAULT_SCREENSHOT_HOTKEY)
+const hotkey = ref('')
 const hotkeyBusy = ref(false)
 const hotkeyError = ref('')
 
 let initialized = false
+let attempted = false
 
 const MODIFIERS = new Set(['Control', 'Alt', 'Shift', 'Meta'])
 
@@ -75,6 +76,8 @@ export function acceleratorFromEvent(event: KeyboardEvent): string | null {
 
 /** 应用并持久化快捷键；返回是否注册成功 */
 async function applyHotkey(accelerator: string): Promise<boolean> {
+  if (hotkeyBusy.value) return false
+  attempted = true
   hotkeyBusy.value = true
   hotkeyError.value = ''
   try {
@@ -83,6 +86,7 @@ async function applyHotkey(accelerator: string): Promise<boolean> {
     await useStorage().setItem(STORAGE_KEY, accelerator)
     return true
   } catch (err) {
+    hotkey.value = await getCaptureHotkey().catch(() => hotkey.value)
     hotkeyError.value = String(err)
     return false
   } finally {
@@ -90,29 +94,20 @@ async function applyHotkey(accelerator: string): Promise<boolean> {
   }
 }
 
-/**
- * 启动时把已保存的快捷键同步给后端。
- * 后端 setup 阶段先注册默认值，这里不足一次重复注册（值相同就跳过）。
- */
+// 只显示原生层确认的绑定。启动读取期间用户发起的换绑优先。
 export async function initScreenshotHotkey() {
-  if (initialized) return
+  if (initialized || attempted) return
   initialized = true
   try {
+    const current = await getCaptureHotkey().catch(() => '')
+    if (attempted) return
+    hotkey.value = current
     const saved = await useStorage().getItem<string>(STORAGE_KEY)
-    const target = saved && saved.trim() ? saved.trim() : DEFAULT_SCREENSHOT_HOTKEY
-    hotkey.value = target
-
-    let current = ''
-    try {
-      current = await getCaptureHotkey()
-    } catch {
-      current = ''
-    }
-    if (current !== target) {
-      await applyHotkey(target)
-    }
+    if (attempted) return
+    const target = saved?.trim() || DEFAULT_SCREENSHOT_HOTKEY
+    if (current !== target) await applyHotkey(target)
   } catch (err) {
-    hotkeyError.value = String(err)
+    if (!attempted) hotkeyError.value = String(err)
   }
 }
 

@@ -665,15 +665,30 @@ mod launcher_tests {
       .creation_flags(0x0800_0000)
       .stdin(std::process::Stdio::null())
       .stdout(std::process::Stdio::piped())
-      .stderr(std::process::Stdio::null())
+      .stderr(std::process::Stdio::piped())
       .kill_on_drop(true)
       .spawn()
       .unwrap();
+    let mut errors = child.stderr.take().unwrap();
+    let errors = tokio::spawn(async move {
+      use tokio::io::AsyncReadExt;
+      let mut text = String::new();
+      let _ = errors.read_to_string(&mut text).await;
+      text
+    });
     let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
-    let pid_line = tokio::time::timeout(Duration::from_secs(10), output.next_line()).await;
+    // A cold Windows PowerShell on a loaded CI runner needs tens of seconds before
+    // Start-Process reports its descendant. Only the fixture is bounded here.
+    let pid_line = tokio::time::timeout(Duration::from_secs(60), output.next_line()).await;
     // Clean up even if the fixture could not report its descendant.
     let stopped = terminate_child_tree(&mut child).await;
-    let descendant: u32 = pid_line.unwrap().unwrap().unwrap().trim().parse().unwrap();
+    let descendant: u32 = match pid_line {
+      Ok(Ok(Some(line))) => line.trim().parse().unwrap(),
+      _ => panic!(
+        "launcher reported no descendant: {}",
+        errors.await.unwrap_or_default()
+      ),
+    };
     stopped.unwrap();
     assert!(child.id().is_none(), "launcher must be reaped");
     let status = Command::new("powershell.exe")

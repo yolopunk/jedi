@@ -115,7 +115,7 @@
                   <div
                     class="msg-avatar ai"
                     :class="{
-                      thinking: store.isLoading && index === displayMessages.length - 1,
+                      thinking: store.runningHere && index === displayMessages.length - 1,
                       'app-brand': messageAgentId(message) === 'builtin',
                     }"
                     aria-hidden="true"
@@ -130,6 +130,12 @@
                     </div>
                     <div class="message-body">
                       <div class="markdown-body" v-html="renderMessage(message.content)"></div>
+                      <!-- 工具调用（画板 02 收起详情）：默认折叠，展开为明细 -->
+                      <ToolActivityDetails
+                        v-if="messageToolItems(message).length"
+                        :summary="t('agents.thread.toolActivity', { count: messageToolItems(message).length })"
+                        :items="messageToolItems(message)"
+                      />
                       <div v-if="message.error && message.metadata?.run?.errorHint" class="message-error-hint">
                         {{ message.metadata.run.errorHint }}
                       </div>
@@ -162,7 +168,7 @@
                         </svg>
                       </button>
                       <button
-                        v-if="index === displayMessages.length - 1"
+                        v-if="index === displayMessages.length - 1 && !store.isLoading && !deletingCurrent"
                         class="action-btn"
                         @click="handleRegenerate"
                         :title="$t('chat.regenerate')"
@@ -178,8 +184,8 @@
                         class="action-btn trace"
                         :class="{ active: isTraceActive(message) }"
                         @click="openTrace(message)"
-                        title="查看调用 / 执行链路"
-                        aria-label="查看调用 / 执行链路"
+                        :title="t('desktop.chat.trace.title')"
+                        :aria-label="t('desktop.chat.trace.title')"
                       >
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                           <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
@@ -195,9 +201,34 @@
 
         <!-- 输入区域 -->
         <div ref="inputConsoleRef" class="input-console" @keydown.esc="showAttachmentMenu = false; showCommands = false">
+          <!-- 执行请求卡（画板 02）：非遮罩，位于编辑器上方；只有「仅允许本次」与「拒绝执行」 -->
+          <div v-if="store.pendingConfirmation && store.pendingConfirmation.sessionId !== store.currentSessionId" class="compose-notice" role="status">
+            <button type="button" @click="store.currentSessionId = store.pendingConfirmation.sessionId">
+              {{ t('desktop.chat.request.returnToRequest', { name: store.pendingConfirmation.engineName }) }}
+            </button>
+          </div>
+          <div v-else-if="store.isLoading && !store.runningHere && store.activeSessionId" class="compose-notice" role="status">
+            <button type="button" @click="handleSelectSession(store.activeSessionId)">
+              {{ t('desktop.chat.compose.returnToRun') }}
+            </button>
+          </div>
+          <ToolConfirmCard v-else />
+          <!-- compose=1 校验未通过时的草稿说明：保留草稿并解释，绝不静默丢弃 -->
+          <div v-if="composeNotice" class="compose-notice" role="status" data-testid="chat-compose-notice">
+            <v-icon :icon="mdiInformationOutline" size="14" aria-hidden="true" />
+            <span>{{ composeNotice }}<br v-if="composeHold?.workspace" />{{ composeHold?.workspace }}</span>
+            <span v-if="queuedCount">{{ t('desktop.chat.compose.waiting', { count: queuedCount }) }}</span>
+            <button v-if="composeHold" type="button" @click="advanceCompose">{{ t('common.cancel') }}</button>
+          </div>
+          <div v-if="composeHold?.imagePath" class="attachment-chips">
+            <div class="attachment-chip">
+              <img :src="convertFileSrc(composeHold.imagePath)" alt="" draggable="false" />
+              <button type="button" class="chip-remove" :aria-label="t('desktop.home.ask.removeImage')" @click="composeHold.imagePath = undefined; composeNotice = t('desktop.chat.compose.draftReady')">×</button>
+            </div>
+          </div>
           <!-- 待发送图片附件（截图 -> 发送到 AI） -->
-          <div v-if="store.pendingAttachments.length" class="attachment-chips">
-            <div v-for="path in store.pendingAttachments" :key="path" class="attachment-chip">
+          <div v-if="store.draftAttachments.length" class="attachment-chips">
+            <div v-for="path in store.draftAttachments" :key="path" class="attachment-chip">
               <img :src="convertFileSrc(path)" alt="" draggable="false" />
               <button
                 class="chip-remove"
@@ -283,7 +314,7 @@
 
             <!-- 发送 / 停止按钮 -->
             <button
-              v-if="store.isLoading"
+              v-if="store.runningHere"
               class="send-btn stop"
               :title="$t('chat.stop')"
               :aria-label="$t('chat.stop')"
@@ -296,8 +327,8 @@
             <button
               v-else
               class="send-btn"
-              :class="{ disabled: !inputText.trim() && !store.pendingAttachments.length }"
-              :disabled="!inputText.trim() && !store.pendingAttachments.length"
+              :class="{ disabled: sendDisabled }"
+              :disabled="sendDisabled"
               :title="$t('chat.send')"
               :aria-label="$t('chat.send')"
               @click="handleSend"
@@ -358,13 +389,18 @@
             <div class="session-info">
               <div class="session-title">{{ session.title }}</div>
               <div class="session-time">{{ formatSessionTime(session.updated_at) }}</div>
+              <div v-if="deleteErrors.has(session.id)" class="session-delete-error" role="alert">
+                {{ deleteErrors.get(session.id) }}
+              </div>
             </div>
             <div class="session-menu" @click.stop>
               <button
                 class="menu-btn"
                 :class="{ armed: armedSessionId === session.id }"
-                :title="armedSessionId === session.id ? $t('chat.confirmDelete') : $t('chat.delete')"
-                :aria-label="armedSessionId === session.id ? $t('chat.confirmDelete') : $t('chat.delete')"
+                :disabled="session.id === store.activeSessionId || store.deletingSessions.has(session.id)"
+                :title="deleteLabel(session.id)"
+                :aria-label="deleteLabel(session.id)"
+                @keydown.stop
                 @click="handleSessionDelete(session.id)"
               >
                 {{ armedSessionId === session.id ? '✓' : '⋮' }}
@@ -388,9 +424,6 @@
 
     <!-- Agent Pool Panel -->
     <AgentPoolPanel v-model:showPanel="showWorkersPanel" />
-
-    <!-- Tool confirmation card (write/system-risk tools) -->
-    <ToolConfirmCard />
 
     <!-- Third-party MCP servers management -->
     <McpServersDialog v-model="showMcpServers" />
@@ -441,14 +474,19 @@ import {
   mdiArrowTopRight,
   mdiCalendarClockOutline,
   mdiHistory,
+  mdiInformationOutline,
   mdiLanConnect,
   mdiPlus,
   mdiTools,
   mdiTuneVariant,
 } from '@mdi/js'
 import { convertFileSrc } from '@tauri-apps/api/core'
+import { storeToRefs } from 'pinia'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
+import { consumeDesktopPrompt, type DesktopPrompt, desktopPromptSeq } from '@/agent/desktopAsk'
+import { driverFor } from '@/agent/hub/registry'
 import { StartTaskError } from '@/agent/hub/startTask'
 import { isAbsoluteTaskCwd } from '@/agent/hub/taskCapabilities'
 import type { EngineDescriptor } from '@/agent/hub/types'
@@ -458,6 +496,7 @@ import { setOnWorkerCompleteCallback, useAgentPool } from '@/agent/useAgentPool'
 import AttachmentMenu from '@/components/AttachmentMenu.vue'
 import AgentPoolPanel from '@/components/agent/AgentPoolPanel.vue'
 import CommandPalette from '@/components/CommandPalette.vue'
+import ToolActivityDetails from '@/components/chat/ToolActivityDetails.vue'
 import { useTwoStepConfirm } from '@/composables/useTwoStepConfirm'
 import { useAgentStore } from '@/stores/agent'
 import { useAgentHubStore } from '@/stores/agentHub'
@@ -478,6 +517,7 @@ import SkillsManagerDialog from './SkillsManagerDialog.vue'
 import ToolConfirmCard from './ToolConfirmCard.vue'
 
 const { t, locale } = useI18n()
+const route = useRoute()
 const store = useAiChatStore()
 const mcpClientStore = useMcpClientStore()
 const skillsStore = useSkillsStore()
@@ -500,7 +540,30 @@ function appendImageTask(task: string) {
   inputText.value = [inputText.value.trimEnd(), task].filter(Boolean).join('\n')
   nextTick(() => inputRef.value?.focus())
 }
-const inputText = ref('')
+// 保留跨页请求的附件、项目目录和新会话约束，不把它降级成已有会话里的普通文本。
+const { heldPrompts, composeNotices: notices } = storeToRefs(store)
+let disposed = false
+const queuedCount = computed(() => store.queuedPrompts.get(store.currentSessionId)?.length ?? 0)
+function advanceCompose() {
+  store.advancePrompt(store.currentSessionId, t('desktop.chat.compose.draftReady'))
+  nextTick(autoResize)
+}
+const composeHold = computed({
+  get: () => heldPrompts.value.get(store.currentSessionId) ?? null,
+  set: (prompt: DesktopPrompt | null) => {
+    if (prompt) heldPrompts.value.set(store.currentSessionId, prompt)
+    else heldPrompts.value.delete(store.currentSessionId)
+  },
+})
+// A handoff draft must never overwrite an unfinished reply in the previous conversation.
+const inputText = computed({
+  get: () => composeHold.value?.text ?? store.drafts.get(store.currentSessionId) ?? '',
+  set: (text: string) => {
+    if (composeHold.value) composeHold.value.text = text
+    else if (text) store.drafts.set(store.currentSessionId, text)
+    else store.drafts.delete(store.currentSessionId)
+  },
+})
 const messagesContainer = ref<HTMLElement | null>(null)
 const inputRef = ref<HTMLTextAreaElement | null>(null)
 const inputConsoleRef = ref<HTMLElement | null>(null)
@@ -511,6 +574,22 @@ const showCommands = ref(false)
 const commandActiveIndex = ref(0)
 const showScrollButton = ref(false)
 const { armedId: armedSessionId, arm: armSessionDelete } = useTwoStepConfirm()
+const deleteErrors = ref(new Map<string, string>())
+const deletingCurrent = computed(
+  () => !!store.currentSessionId && store.deletingSessions.has(store.currentSessionId)
+)
+const sendDisabled = computed(
+  () =>
+    store.isLoading ||
+    deletingCurrent.value ||
+    (!inputText.value.trim() && !store.draftAttachments.length)
+)
+
+function deleteLabel(id: string) {
+  if (id === store.activeSessionId) return t('desktop.chat.compose.stopBeforeDelete')
+  if (store.deletingSessions.has(id)) return t('desktop.chat.compose.deleting')
+  return t(armedSessionId.value === id ? 'chat.confirmDelete' : 'chat.delete')
+}
 
 // Slash-command palette: open when the input is a single leading "/" token,
 // filter by what's typed, and reset the keyboard highlight as the list changes.
@@ -772,6 +851,16 @@ function messageRuntimeTitle(message: ChatMessage): string | undefined {
   return t('chatWorkspace.modelUnconfirmedReason')
 }
 
+/** 助手消息的工具调用（画板 02 收起详情）；无记录时返回空数组。 */
+function messageToolItems(message: ChatMessage) {
+  return (message.metadata?.toolCalls ?? []).map((entry, index) => ({
+    id: entry.toolCallId || `${entry.id}-${index}`,
+    name: entry.toolName || entry.title,
+    status: entry.status,
+    detail: entry.content,
+  }))
+}
+
 function openTrace(message: ChatMessage) {
   if (isTraceActive(message)) {
     agentStore.tracePanelOpen = false
@@ -818,9 +907,17 @@ function handleSelectSession(sessionId: string) {
 }
 
 // 两段式删除：第一次点击进入确认态（3 秒自动复位），再点一次才真正删除
-function handleSessionDelete(sessionId: string) {
+async function handleSessionDelete(sessionId: string) {
   if (!armSessionDelete(sessionId)) return
-  store.deleteSession(sessionId)
+  deleteErrors.value.delete(sessionId)
+  try {
+    await store.deleteSession(sessionId)
+  } catch (error) {
+    deleteErrors.value.set(
+      sessionId,
+      t('desktop.chat.compose.deleteFailed', { message: String(error) })
+    )
+  }
 }
 
 // Actions
@@ -832,13 +929,6 @@ function openCommandPalette() {
 }
 
 function handleCommandSelect(cmd: SlashCommand) {
-  if (!store.currentSession) {
-    store.createSession(
-      '新对话',
-      modelsDevStore.selectedProviderId || 'openai',
-      modelsDevStore.selectedModelId || 'gpt-4o-mini'
-    )
-  }
   inputText.value = `${cmd.name} `
   showCommands.value = false
   nextTick(() => {
@@ -856,6 +946,126 @@ function handleNewSession() {
     inputRef.value?.focus()
   })
 }
+
+// ---------- /agents/chat?compose=1 的一次性首页请求 ----------
+//
+// 首页只有用户显式点击发送才暂存 prompt（useDesktopAsk 契约）；聊天页取走
+// 一次即清空。确认过的请求开新会话走已有发送链——绝不发进当前打开的旧
+// 会话。引擎不匹配、图片不支持或需要授权时不自动发送：保留草稿并解释，
+// 后续由用户在页内显式发送（届时仍先开新会话）。
+
+const composeNotice = computed({
+  get: () => notices.value.get(store.currentSessionId) ?? null,
+  set: (notice: string | null) => {
+    if (notice) notices.value.set(store.currentSessionId, notice)
+    else notices.value.delete(store.currentSessionId)
+  },
+})
+/** compose 草稿等待显式发送；期间发送必须先开新会话，禁止误投旧会话。 */
+
+/** 引擎检测未完成时先等结果，避免把"尚未检出"当成"引擎不匹配"。 */
+async function waitForEngineDetection(): Promise<void> {
+  if (agentHubStore.scanning) {
+    await new Promise<void>(resolve => {
+      const stop = watch(
+        () => agentHubStore.scanning,
+        scanning => {
+          if (!scanning) {
+            stop()
+            resolve()
+          }
+        }
+      )
+    })
+    return
+  }
+  if (!agentHubStore.detectedAt) await agentHubStore.detect()
+}
+
+async function maybeConsumeCompose(): Promise<void> {
+  if (disposed || route.path !== '/agents/chat' || route.query.compose !== '1') return
+  const origin = store.currentSessionId
+  const sequence = desktopPromptSeq.value
+  // 在等待检测前先分配到原会话。连续提交时保留每份输入，后续内容不自动执行。
+  let candidate: DesktopPrompt | undefined
+  let count = 0
+  for (let item = consumeDesktopPrompt(); item; item = consumeDesktopPrompt()) {
+    if (!item.text.trim()) continue
+    const owner = item.originSessionId === undefined ? origin : item.originSessionId
+    const first = store.holdPrompt(owner, item, t('desktop.chat.compose.draftReady'))
+    count++
+    if (first && owner === origin) candidate = heldPrompts.value.get(owner)
+  }
+  if (count !== 1 || !candidate) return
+  const prompt = candidate
+  const text = prompt.text
+  const imagePath = prompt.imagePath
+  try {
+    await waitForEngineDetection()
+  } catch {
+    // 检测失败时按当前选择解释，不给用户假成功。
+  }
+  if (
+    disposed ||
+    route.path !== '/agents/chat' ||
+    origin !== store.currentSessionId ||
+    sequence !== desktopPromptSeq.value ||
+    composeHold.value !== prompt ||
+    prompt.text !== text ||
+    prompt.imagePath !== imagePath
+  )
+    return
+  await submitCompose(prompt, text.trim(), true)
+}
+
+async function submitCompose(prompt: DesktopPrompt, text: string, automatic: boolean) {
+  const selectedId = agentHubStore.selectedEngineId
+  const current = agentHubStore.engines.find(item => item.id === selectedId)
+  function hold(notice: string) {
+    composeHold.value = prompt
+    composeNotice.value = notice
+    inputText.value = text
+    autoResize()
+    nextTick(() => inputRef.value?.focus())
+  }
+  if (store.isLoading) return hold(t('desktop.chat.compose.busy'))
+  if (store.draftAttachments.length) return hold(t('desktop.chat.compose.otherImages'))
+  if (!current) return hold(t('desktop.chat.compose.engineUnavailable', { engine: selectedId }))
+  if (automatic && prompt.engine && prompt.engine !== selectedId) {
+    const requested = agentHubStore.engines.find(item => item.id === prompt.engine)
+    return hold(
+      t('desktop.chat.compose.engineMismatch', {
+        engine: requested?.name ?? prompt.engine,
+        current: current.name,
+      })
+    )
+  }
+  if (prompt.workspace && !['codex', 'claude-code'].includes(current.agentId)) {
+    return hold(t('desktop.chat.compose.noWorkspace'))
+  }
+  if (current.tier !== 'builtin') {
+    if (prompt.imagePath && !driverFor(current)?.capabilities.images)
+      return hold(t('desktop.chat.compose.imageUnsupported'))
+    if (current.installation?.status === 'needs_auth')
+      return hold(t('desktop.chat.compose.needsAuth'))
+  }
+  advanceCompose()
+  autoResize()
+  let destination = store.currentSessionId
+  try {
+    await store.sendMessage(text, prompt.workspace, { imagePath: prompt.imagePath }, id => {
+      destination = id
+    })
+    if (destination === store.currentSessionId) scrollToBottom()
+  } catch (e) {
+    store.holdPrompt(destination, { ...prompt, text }, e instanceof Error ? e.message : String(e))
+    if (destination === store.currentSessionId) nextTick(autoResize)
+  }
+}
+
+watch([() => route.query.compose, desktopPromptSeq], () => {
+  void maybeConsumeCompose()
+})
 
 function handleKeydown(event: KeyboardEvent) {
   // When the slash-command palette is open, keys drive the list (keyboard-first).
@@ -892,6 +1102,13 @@ function handleKeydown(event: KeyboardEvent) {
 }
 
 async function handleSend() {
+  if (deletingCurrent.value || (store.isLoading && !store.runningHere)) return
+  if (composeHold.value) {
+    const text = inputText.value.trim()
+    if (text) await submitCompose(composeHold.value, text, false)
+    return
+  }
+  composeNotice.value = null
   if (
     isReportSchedule(inputText.value.trim()) &&
     !inputText.value.trimStart().startsWith('/agent')
@@ -910,7 +1127,7 @@ async function handleSend() {
     return
   }
   // 图片附件允许无文本直接发送
-  if (!inputText.value.trim() && !store.pendingAttachments.length) return
+  if (!inputText.value.trim() && !store.draftAttachments.length) return
 
   const content = inputText.value.trim()
 
@@ -925,29 +1142,31 @@ async function handleSend() {
   } else {
     inputText.value = ''
     autoResize()
-    // 会话创建收敛到 store.sendMessage 内部：发送期间改选或重复回车不会
-    // 开出第二个会话，引擎冻结发生在任何 await 之前。
+    let destination = store.currentSessionId
+    const previousLast = store.currentSession?.messages.at(-1)
     try {
-      await store.sendMessage(content)
-      scrollToBottom()
+      await store.sendMessage(content, undefined, undefined, id => {
+        destination = id
+      })
+      if (destination === store.currentSessionId) scrollToBottom()
     } catch (e) {
       console.error('Failed to send message:', e)
       // 发送前的失败（引擎已失效/未适配/会话创建失败）还没有 assistant 气泡
       // 承载错误，用系统消息大声报告，不静默丢消息；运行中的失败已有失败
       // 气泡，不重复报告。
-      const sessionMessages = store.currentSession?.messages
-      const last = sessionMessages?.length ? sessionMessages[sessionMessages.length - 1] : undefined
-      const bubbleReported = last?.role === 'assistant' && !!last.error
-      if (!bubbleReported) {
-        store.addMessage({
-          role: 'system',
-          content: e instanceof Error ? e.message : String(e),
-        })
+      const session = store.sessions.find(item => item.id === destination)
+      if (destination !== null && !session) return
+      const last = session?.messages.at(-1)
+      const bubbleReported = last !== previousLast && last?.role === 'assistant' && !!last.error
+      const message = e instanceof Error ? e.message : String(e)
+      if (!bubbleReported && session) {
+        session.messages.push({ role: 'system', content: message })
+      } else if (!session && destination === store.currentSessionId) {
+        composeNotice.value = message
       }
-      // Give the prompt back so the user can retry without retyping.
-      if (!inputText.value.trim()) {
-        inputText.value = content
-        nextTick(autoResize)
+      if (!store.drafts.has(destination)) {
+        store.drafts.set(destination, content)
+        if (destination === store.currentSessionId) nextTick(autoResize)
       }
     }
   }
@@ -1048,15 +1267,20 @@ function submitPoolTask(
 }
 
 function handleRegenerate() {
+  if (store.isLoading || deletingCurrent.value) return
   if (!store.currentSession || store.currentSession.messages.length < 2) return
 
   const lastUserMessage = [...store.currentSession.messages].reverse().find(m => m.role === 'user')
 
   if (lastUserMessage) {
-    store.currentSession.messages.pop()
-    // 冻结预检失败（引擎失效等）会让重发被拒绝：兜底记录，避免未处理的 rejection。
+    // 保留原回答与持久化历史一致。预检失败时只在原会话提示。
+    const session = store.currentSession
+    const before = session.messages.length
     store.sendMessage(lastUserMessage.content).catch((e: unknown) => {
       console.error('Failed to resend message:', e)
+      if (session.messages.length === before) {
+        notices.value.set(session.id, e instanceof Error ? e.message : String(e))
+      }
     })
   }
 }
@@ -1071,7 +1295,9 @@ function handleScroll() {
 function scrollToBottom() {
   nextTick(() => {
     if (messagesContainer.value) {
-      messagesContainer.value.scrollTop = messagesContainer.value.scrollHeight
+      messagesContainer.value.scrollTop = store.currentSession?.messages.length
+        ? messagesContainer.value.scrollHeight
+        : 0
     }
   })
 }
@@ -1118,6 +1344,7 @@ function onDocKeydown(e: KeyboardEvent) {
 }
 
 onUnmounted(() => {
+  disposed = true
   document.removeEventListener('pointerdown', onDocPointerDown, true)
   document.removeEventListener('keydown', onDocKeydown, true)
 })
@@ -1137,6 +1364,8 @@ onMounted(async () => {
     poolStore.loadPersisted(),
   ])
   scrollToBottom()
+  // compose=1：等基础数据加载完再消费一次性首页请求，保证校验与发送链完整。
+  void maybeConsumeCompose()
 
   // Set up worker completion callback
   setOnWorkerCompleteCallback(worker => {

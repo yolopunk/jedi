@@ -85,6 +85,18 @@
         >
           +30s
         </button>
+        <button
+          type="button"
+          class="jump later"
+          :class="{ on: currentIsLater }"
+          :aria-pressed="currentIsLater"
+          :disabled="!later.ready.value || !currentPlaying?.audio_url"
+          :aria-label="t('desktop.pod.toggleLater')"
+          :title="currentIsLater ? t('desktop.pod.laterRemove') : t('desktop.pod.laterAdd')"
+          @click="toggleCurrentLater"
+        >
+          ⚑
+        </button>
       </div>
 
       <span class="deck-remain">−{{ formatTime(remainingSeconds) }}</span>
@@ -136,6 +148,7 @@ import { mdiVolumeHigh, mdiVolumeLow, mdiVolumeMedium, mdiVolumeOff } from '@mdi
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAudioPlayer } from '@/composables/useAudioPlayer'
+import { usePodcastLater } from '@/composables/usePodcastLater'
 import { formatTime, parseTimestamps } from '@/utils/timestampParser'
 
 const { t } = useI18n()
@@ -165,6 +178,18 @@ const rateLabel = computed(() => `${playbackRate.value}×`)
 function cycleRate() {
   const index = PLAYBACK_RATES.indexOf(playbackRate.value)
   setPlaybackRate(PLAYBACK_RATES[(index + 1) % PLAYBACK_RATES.length])
+}
+
+// ===== 稍后听（稳定 ID 本地持久） =====
+const later = usePodcastLater()
+const currentIsLater = computed(() =>
+  currentPlaying.value ? later.isLater(currentPlaying.value) : false
+)
+
+function toggleCurrentLater() {
+  const ep = currentPlaying.value
+  if (!ep) return
+  later.toggle(ep)
 }
 
 // ===== 进度 =====
@@ -486,6 +511,12 @@ function onLedMove(event: PointerEvent) {
 
 .jump:active {
   transform: translateY(1px);
+}
+
+.jump.later.on {
+  color: var(--accent);
+  border-color: rgb(var(--accent-rgb) / 0.5);
+  background: rgb(var(--accent-rgb) / 0.12);
 }
 
 .deck-volume {

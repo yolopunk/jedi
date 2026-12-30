@@ -58,14 +58,61 @@ async function run(mode) {
   const calls = []
   let keys = 0
   let sessionsCreated = 0
+  let lateConfirmation
+  const deletions = []
+  const steering = []
+  let finishRun
   let mutated = false
   const driver = {
     capabilities: { usesJediKey: false },
     async start(spec, hooks) {
       calls.push({ engine: spec.engine.id, key: !!spec.apiKey })
+      if (mode === 'reselect') assert.equal(spec.cwd, 'C:/isolated')
+      if (mode === 'approval') {
+        const request = { toolId:'edit', toolName:'Write', args:{}, risk:'write' }
+        lateConfirmation = () => spec.confirmTool(request)
+        const first = spec.confirmTool(request)
+        const second = spec.confirmTool({ ...request, toolId:'delete' })
+        assert.equal(store.pendingConfirmation.sessionId, 'chat')
+        assert.equal(store.pendingConfirmation.engineName, 'Codex')
+        const firstId = store.pendingConfirmation.requestId
+        store.currentSessionId = 'another'
+        await store.deleteSession('chat')
+        assert.deepEqual(deletions, [], 'cannot delete the session awaiting authorization')
+        store.resolveConfirmation(true, firstId)
+        store.resolveConfirmation(false, firstId)
+        assert.equal(store.pendingConfirmation.toolId, 'edit')
+        store.currentSessionId = 'chat'
+        store.resolveConfirmation(false, firstId)
+        assert.equal(await first, false)
+        assert.equal(store.pendingConfirmation.toolId, 'delete')
+        const secondId = store.pendingConfirmation.requestId
+        store.resolveConfirmation(true, firstId)
+        assert.equal(store.pendingConfirmation?.toolId, 'delete', 'stale approval cannot advance the queue')
+        assert.notEqual(firstId, secondId)
+        store.resolveConfirmation(true, secondId)
+        assert.equal(await second, true)
+        assert.equal(store.pendingConfirmation, null)
+      }
       receivedSession = spec.nativeSessionId
       hooks.onTextDelta({ fullContent: 'partial answer', delta: 'partial answer' })
-      if (mode === 'stop') store.stopGeneration()
+      if (mode === 'stop') {
+        const request = {toolId:'write',toolName:'Write',risk:'write',args:{}}
+        const pending = [spec.confirmTool(request), spec.confirmTool(request)]
+        store.currentSessionId = 'another'
+        store.stopGeneration()
+        assert.equal(store.pendingConfirmation, null, 'stop must drain requests before driver completion')
+        assert.deepEqual(await Promise.all(pending), [false, false])
+        const late = spec.confirmTool(request)
+        assert.equal(store.pendingConfirmation, null, 'cancelled driver cannot enqueue a new request')
+        assert.equal(await late, false)
+        store.currentSessionId = 'chat'
+      }
+      if (mode === 'steering') return {
+        capabilities: { steering: true },
+        steer: async text => steering.push(text),
+        done: new Promise(resolve => { finishRun = () => resolve({text:'partial answer'}) }),
+      }
       return {
         capabilities: {},
         done: mode === 'error'
@@ -77,6 +124,7 @@ async function run(mode) {
   const builtinDriver = {
     capabilities: { usesJediKey: true },
     async start(spec) {
+      assert.ok(spec.messages.some(m => m.role === 'system' && m.content.includes('compact replies')))
       calls.push({ engine: spec.engine.id, key: !!spec.apiKey })
       return { capabilities: {}, done: Promise.resolve({ text: 'builtin answer' }) }
     },
@@ -85,6 +133,10 @@ async function run(mode) {
   const { useAiChatStore } = load('src/stores/aiChat.ts', {
     pinia: require('pinia'), vue: require('vue'),
     '@tauri-apps/api/core': { invoke: async (cmd, args) => {
+      if (cmd === 'delete_session') {
+        deletions.push(structuredClone(args))
+        return
+      }
       if (cmd === 'create_session') {
         sessionsCreated += 1
         return {
@@ -147,6 +199,8 @@ async function run(mode) {
     './agent': { useAgentStore: () => ({
       reset: noop, setStatus: noop, startStep: () => ({}), completeStep: noop,
     }) },
+    './tools': { useToolsStore: () => ({ isAlwaysAllowed: () => false }) },
+    './assistantPrefs': { useAssistantPrefsStore: () => ({ enabled: true, memo: 'compact replies' }) },
     './agentHub': { useAgentHubStore: () => hub },
     './modelsDev': { useModelsDevStore: () => ({}) },
     './providerConfig': { useProviderConfigStore: () => ({
@@ -177,6 +231,92 @@ async function run(mode) {
     store.currentSessionId = 'chat'
   }
 
+  if (mode === 'handoff') {
+    store.addPendingAttachment('other-draft.png')
+    const first = store.sendMessage('new project', 'C:/isolated', {})
+    await assert.rejects(store.sendMessage('duplicate', undefined, {}))
+    await first
+    assert.equal(sessionsCreated, 1)
+    assert.equal(calls.length, 1)
+    assert.equal(receivedSession, undefined)
+    assert.equal(store.currentSession.id, 'created')
+    assert.equal(store.currentSession.messages[0].metadata.workspace, 'C:/isolated')
+    assert.equal(store.currentSession.messages[0].metadata.attachments, undefined)
+    assert.equal(store.pendingAttachments.join(), 'other-draft.png')
+    assert.equal(store.draftAttachments.length, 0)
+    store.currentSessionId = 'chat'
+    assert.equal(store.draftAttachments.join(), 'other-draft.png')
+    assert.equal(messages.length, 3)
+    console.log('PASS desktop handoff isolates sessions and attachments')
+    return
+  }
+  if (mode === 'attachment-isolation') {
+    assert.equal(store.holdPrompt(null,{text:'one',workspace:'C:/first'},'first'),true)
+    assert.equal(store.holdPrompt(null,{text:'two',imagePath:'two.png'},'second'),false)
+    store.currentSessionId = null
+    await store.createSession()
+    assert.equal(store.heldPrompts.get('created').workspace,'C:/first')
+    assert.equal(store.queuedPrompts.get('created').length,1)
+    store.advancePrompt('created','review')
+    assert.equal(store.heldPrompts.get('created').imagePath,'two.png')
+    assert.equal(store.heldPrompts.get('created').workspace,undefined)
+    assert.equal(store.queuedPrompts.has('created'),false)
+    store.advancePrompt('created','review')
+    assert.equal(store.heldPrompts.has('created'),false)
+    assert.equal(calls.length,0)
+    store.currentSessionId = 'chat'
+    await store.deleteSession('created')
+    store.sessions.push({id:'other',title:'Other',messages:[]})
+    store.addPendingAttachment('same.png')
+    store.addPendingAttachment('same.png')
+    store.heldPrompts.set('chat', {text:'draft',workspace:'C:/isolated',imagePath:'held.png'})
+    store.composeNotices.set('chat','review')
+    store.currentSessionId = 'other'
+    assert.equal(store.draftAttachments.length, 0)
+    store.addPendingAttachment('same.png')
+    store.removePendingAttachment('same.png')
+    assert.equal(store.draftAttachments.length, 0)
+    store.addPendingAttachment('second.png')
+    store.currentSessionId = 'chat'
+    assert.equal(store.draftAttachments.join(), 'same.png')
+    await store.deleteSession('chat')
+    assert.equal(store.heldPrompts.has('chat'), false)
+    assert.equal(store.composeNotices.has('chat'), false)
+    assert.equal(store.draftAttachments.join(), 'second.png')
+    assert.equal(store.pendingAttachments.join(), 'second.png')
+    console.log('PASS attachment isolation and deletion cleanup')
+    return
+  }
+  if (mode === 'switch-create') {
+    store.sessions.push({id:'other',title:'Another chat',messages:[]})
+    let destination
+    const first = store.sendMessage('project request', 'C:/isolated', {}, id => { destination = id })
+    store.currentSessionId = 'other'
+    await first
+    assert.equal(destination, 'created')
+    assert.equal(store.currentSessionId, 'other')
+    assert.equal(store.currentSession.messages.length, 0)
+    assert.equal(store.sessions.find(s => s.id === destination).messages[0].content, 'project request')
+    console.log('PASS late session creation keeps selection and original destination')
+    return
+  }
+  if (mode === 'switch-session') {
+    store.sessions.push({ id: 'different', title: 'Other chat', messages: [] })
+    const first = store.sendMessage('original')
+    store.currentSessionId = 'different'
+    store.addPendingAttachment('next.png')
+    await store.loadSessions()
+    assert.equal(store.currentSession.id, 'different')
+    await first
+    assert.equal(receivedSession, 'windows-thread')
+    assert.equal(store.currentSession.messages.length, 0)
+    assert.equal(messages[3].content, 'original')
+    assert.equal(messages[3].metadata?.attachments, undefined)
+    assert.equal(store.pendingAttachments.join(), 'next.png')
+    console.log('PASS switched chat does not redirect in-flight send')
+    return
+  }
+
   if (mode === 'vanished-early') {
     await assert.rejects(store.sendMessage('hello'))
     assert.equal(calls.length, 0, 'frozen preflight must fail before any driver start')
@@ -187,7 +327,30 @@ async function run(mode) {
     return
   }
 
-  const send = store.sendMessage('hello')
+  const send = store.sendMessage('hello', mode === 'reselect' ? 'C:/isolated' : undefined)
+  if (mode === 'steering') {
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(store.canSteer, true)
+    store.sessions.push({id:'other',title:'Other',messages:[]})
+    store.currentSessionId = 'other'
+    assert.equal(store.canSteer, false)
+    await store.steerActiveEngine('private draft')
+    assert.deepEqual(steering, [])
+    await store.deleteSession('chat')
+    assert.deepEqual(deletions, [])
+    await store.deleteSession('other')
+    assert.deepEqual(deletions, [{sessionId:'other'}])
+    assert.equal(store.currentSessionId, 'chat')
+    await store.steerActiveEngine('correct destination')
+    assert.deepEqual(steering, ['correct destination'])
+    finishRun()
+    await send
+    assert.equal(store.activeSessionId, null)
+    await store.deleteSession('chat')
+    assert.deepEqual(deletions, [{sessionId:'other'},{sessionId:'chat'}])
+    console.log('PASS steering and deletion isolation')
+    return
+  }
   if (['error', 'vanished', 'rebound', 'revoked', 'mutated'].includes(mode)) {
     await assert.rejects(send)
   } else {
@@ -297,6 +460,11 @@ async function run(mode) {
 
   assert.equal(receivedSession, mode === 'fresh' ? undefined : 'windows-thread')
   const answer = store.currentSession.messages.at(-1)
+  if (mode === 'approval') {
+    const late = lateConfirmation()
+    assert.equal(store.pendingConfirmation, null, 'completed driver cannot enqueue another approval')
+    assert.equal(await late, false)
+  }
   assert.equal(answer.metadata.run.phase, mode === 'stop' ? 'stopped' : mode === 'error' ? 'failed' : 'done')
   assert.ok(answer.content.startsWith('partial answer'))
   assert.equal(answer.isStreaming, false)
@@ -313,7 +481,7 @@ async function run(mode) {
 }
 
 ;(async () => {
-  const modes = ['resume', 'fresh', 'stop', 'error',
+  const modes = ['attachment-isolation', 'steering', 'approval', 'handoff', 'switch-create', 'switch-session', 'resume', 'fresh', 'stop', 'error',
     'reselect', 'vanished', 'vanished-early', 'builtin', 'first-input',
     'refreshed', 'rebound', 'revoked', 'cancel', 'mutated', 'equivalent']
   for (const mode of modes) await run(mode)

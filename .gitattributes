@@ -10,3 +10,4 @@ src-tauri/icons/*.icns !filter !diff !merge -text
 
 # Keep Rust formatting identical across platforms.
 *.rs text eol=lf
+scripts/screenshot-rig/*.sh text eol=lf

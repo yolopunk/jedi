@@ -34,7 +34,7 @@ function locationBadge(host: string): string {
 }
 
 export const useAgentHubStore = defineStore('agentHub', () => {
-  const { getItem, setItem } = useStorage()
+  const { getItem, setItem, removeItem } = useStorage()
 
   const reports = ref<AgentReport[]>([])
   const scanning = ref(false)
@@ -70,7 +70,9 @@ export const useAgentHubStore = defineStore('agentHub', () => {
   })
 
   const selectedEngineId = ref<string>('builtin')
-  let hasSavedSelection = false
+  const preferredEngineId = ref('')
+  let selectionChanged = false
+  let restoring: Promise<void> | undefined
   const selectedEngine = computed<EngineDescriptor>(
     () => engines.value.find(e => e.id === selectedEngineId.value) ?? builtinEngine
   )
@@ -89,7 +91,9 @@ export const useAgentHubStore = defineStore('agentHub', () => {
       await loadPersisted()
       // Prefer a supported installed agent when there is no saved choice.
       const ids = new Set(engines.value.map(e => e.id))
-      if (!ids.has(selectedEngineId.value) || !hasSavedSelection) {
+      if (ids.has(preferredEngineId.value)) {
+        selectedEngineId.value = preferredEngineId.value
+      } else {
         const tierA = engines.value.filter(e => e.tier === 'A')
         selectedEngineId.value =
           (tierA.find(e => e.installation?.status === 'ready') ?? tierA[0])?.id ?? 'builtin'
@@ -105,17 +109,28 @@ export const useAgentHubStore = defineStore('agentHub', () => {
   function selectEngine(id: string): void {
     const engine = engines.value.find(e => e.id === id)
     if (!engine) return
-    hasSavedSelection = true
+    selectionChanged = true
+    preferredEngineId.value = id
     selectedEngineId.value = id
     void setItem(ENGINE_KEY, id)
   }
 
-  async function loadPersisted(): Promise<void> {
+  function clearEnginePreference(): void {
+    selectionChanged = true
+    preferredEngineId.value = ''
+    void removeItem(ENGINE_KEY)
+  }
+
+  function loadPersisted(): Promise<void> {
+    restoring ??= restoreEngine()
+    return restoring
+  }
+
+  async function restoreEngine(): Promise<void> {
     try {
       const saved = await getItem<string>(ENGINE_KEY)
-      if (saved && !hasSavedSelection) {
-        selectedEngineId.value = saved
-        hasSavedSelection = true
+      if (typeof saved === 'string' && !selectionChanged) {
+        preferredEngineId.value = saved.trim()
       }
     } catch {
       /* keep builtin */
@@ -137,6 +152,8 @@ export const useAgentHubStore = defineStore('agentHub', () => {
     installedCount,
     detect,
     selectEngine,
+    preferredEngineId,
+    clearEnginePreference,
     loadPersisted,
   }
 })

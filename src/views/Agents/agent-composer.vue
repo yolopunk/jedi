@@ -139,11 +139,12 @@
             class="agents-button primary send-button"
             type="submit"
             :disabled="!canSend && !scheduleIntent"
+            :aria-label="t(draft.sending ? 'agents.composer.sending' : 'agents.composer.send')"
+            :title="t(draft.sending ? 'agents.composer.sending' : 'agents.composer.send')"
             data-testid="agents-send"
           >
             <v-progress-circular v-if="draft.sending" indeterminate size="15" width="2" aria-hidden="true" />
-            <v-icon v-else :icon="mdiSendOutline" size="17" aria-hidden="true" />
-            {{ t(draft.sending ? 'agents.composer.sending' : 'agents.composer.send') }}
+            <v-icon v-else :icon="mdiArrowUp" size="19" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -170,11 +171,11 @@
 <script setup lang="ts">
 import {
   mdiAccountCogOutline,
+  mdiArrowUp,
   mdiCalendarClockOutline,
   mdiChevronDown,
   mdiClose,
   mdiInformationOutline,
-  mdiSendOutline,
 } from '@mdi/js'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -184,6 +185,7 @@ import { engineSupportsMode, isActiveRun } from './agent-ui'
 import {
   agentDraftFor,
   draftHasQuotedLine,
+  planReportQuoteFollowup,
   releaseReportQuote,
   resolveReportQuoteAuthor,
 } from './use-agent-drafts'
@@ -244,6 +246,34 @@ const reportQuote = computed(() => {
   })
 })
 const quoteBlocked = computed(() => reportQuote.value?.status !== 'bound' && !!reportQuote.value)
+
+// 引用时引擎可能尚不可用。重新扫描或切回群组时，同步原作者与收件人控件。
+watch(
+  reportQuote,
+  quote => {
+    if (quote?.status !== 'bound' || !quote.member) return
+    const current = draft.value
+    if (
+      current.recipientId === quote.member.id &&
+      !current.mentions.length &&
+      !current.delegateId
+    ) {
+      return
+    }
+    const plan = planReportQuoteFollowup({
+      message: { authorId: quote.member.id, authorName: quote.member.name },
+      draft: current,
+      members: props.group.members,
+      memberAvailable: isMemberAvailable,
+    })
+    if (plan.recipientId === undefined) return
+    current.recipientId = plan.recipientId
+    current.mentions = plan.mentions ?? []
+    current.delegateId = plan.delegateId ?? ''
+    current.quoteReplaced = plan.replaced
+  },
+  { immediate: true }
+)
 
 const QUOTE_BLOCK_KEYS = {
   missing: 'agents.composer.quoteAuthorMissing',
@@ -306,6 +336,9 @@ const delegationMode = computed(
 )
 
 const recipients = computed<AgentGroupMember[]>(() => {
+  // 即使同一轮更新中控件尚未同步，引用也不能退回托管或群发。
+  const quote = reportQuote.value
+  if (quote) return quote.status === 'bound' && quote.member ? [quote.member] : []
   const tags = tagMembers.value
   const select = draft.value.recipientId
   if (select === HOST_RECIPIENT && hosted.value) {
@@ -583,12 +616,13 @@ function openScheduleDraft(): void {
 </script>
 
 <style scoped>
-.composer { flex-shrink: 0; padding: 15px 22px 18px; border-top: 1px solid var(--border); background: var(--bg); min-width: 0; }
-.recipient-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 10px; margin-bottom: 10px; }
+/* 画板 02 composer：独立圆角卡片，聚焦时描边加浅色光环 */
+.composer { flex-shrink: 0; padding: 12px 22px 16px; background: var(--bg); min-width: 0; }
+.recipient-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 8px; }
 .recipient-row label { font-size: 11px; color: var(--text-muted); }
 .recipient-select-wrap { position: relative; display: inline-flex; align-items: center; max-width: 100%; min-width: 0; }
 .recipient-select-wrap > .v-icon { position: absolute; right: 7px; pointer-events: none; color: var(--text-muted); }
-.recipient-select { appearance: none; border: 1px solid var(--border); border-radius: 6px; padding: 5px 27px 5px 9px; background: var(--bg-elevated); color: var(--text); font: inherit; font-size: 11px; min-height: 30px; max-width: 210px; cursor: pointer; text-overflow: ellipsis; }
+.recipient-select { appearance: none; border: 1px solid var(--border); border-radius: 8px; padding: 5px 27px 5px 9px; background: var(--bg-elevated); color: var(--text); font: inherit; font-size: 11px; min-height: 30px; max-width: 210px; cursor: pointer; text-overflow: ellipsis; }
 .recipient-select option { background: var(--bg); color: var(--text); }
 .recipient-tags { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; min-width: 0; }
 .recipient-tag { display: inline-flex; align-items: center; gap: 3px; padding: 3px 5px 3px 9px; border: 1px solid rgb(var(--accent-rgb) / 0.35); border-radius: 999px; background: rgb(var(--accent-rgb) / 0.08); color: var(--text); font-size: 11px; line-height: 1.6; max-width: 200px; }
@@ -597,29 +631,30 @@ function openScheduleDraft(): void {
 .tag-remove { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex-shrink: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-muted); cursor: pointer; }
 .tag-remove:hover:not(:disabled) { color: var(--text); background: rgb(var(--accent-rgb) / 0.2); }
 .tag-remove:disabled { opacity: 0.5; cursor: default; }
-.delegation-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 10px; margin-bottom: 10px; font-size: 11px; color: var(--text-muted); }
+.delegation-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 8px; font-size: 11px; color: var(--text-muted); }
 .delegation-row > .v-icon { flex-shrink: 0; color: var(--accent); }
 .delegation-text { min-width: 0; overflow-wrap: anywhere; }
 .delegate-picker { display: inline-flex; align-items: center; }
 .delegate-select { max-width: 170px; }
-.composer-box { padding: 12px 12px 10px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg-input); transition: border-color var(--motion-fast); }
-.composer-box:focus-within { border-color: var(--accent); }
+.composer-box { padding: 12px 12px 10px; border: 1px solid var(--border-strong); border-radius: 20px; background: var(--bg-elevated); transition: border-color var(--motion-fast), box-shadow var(--motion-fast); }
+.composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.1); }
 .composer-input-wrap { position: relative; }
-.composer-box textarea { display: block; width: 100%; min-height: 65px; max-height: 24vh; resize: vertical; border: 0; background: transparent; color: var(--text); padding: 0 2px 8px; font: inherit; font-size: 13px; line-height: 1.7; }
+.composer-box textarea { display: block; width: 100%; min-height: 56px; max-height: 24vh; resize: vertical; border: 0; background: transparent; color: var(--text); padding: 0 6px 8px; font: inherit; font-size: 13.5px; line-height: 1.7; }
 .composer-box textarea::placeholder { color: var(--text-subtle); opacity: 1; }
 .composer-box textarea:focus-visible { outline-offset: 3px; }
-.mention-menu { position: absolute; left: 2px; right: 2px; bottom: 10px; z-index: 6; margin: 0; padding: 4px; list-style: none; display: flex; flex-direction: column; gap: 1px; max-height: 180px; overflow-y: auto; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg-elevated); box-shadow: 0 10px 28px rgb(0 0 0 / 0.22); }
+.mention-menu { position: absolute; left: 2px; right: 2px; bottom: 10px; z-index: 6; margin: 0; padding: 4px; list-style: none; display: flex; flex-direction: column; gap: 1px; max-height: 180px; overflow-y: auto; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg); box-shadow: 0 10px 28px rgb(0 0 0 / 0.22); }
 .mention-menu li { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; font-size: 11px; color: var(--text); cursor: pointer; }
 .mention-menu li.active { background: rgb(var(--accent-rgb) / 0.12); }
 .mention-name { flex-shrink: 0; color: var(--accent); font-weight: 550; }
 .mention-role { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
 .mention-host { flex-shrink: 0; color: var(--text-subtle); }
-.mention-status { flex-shrink: 0; padding: 1px 6px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); color: var(--text-muted); font-size: 10px; }
+.mention-status { flex-shrink: 0; padding: 1px 6px; border-radius: 999px; background: var(--bg-elevated); border: 1px solid var(--border); color: var(--text-muted); font-size: 10px; }
 .composer-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .composer-footer > span { color: var(--text-muted); font-size: 10px; }
 .composer-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .schedule-button { min-height: 34px; }
-.send-button { min-height: 34px; }
+/* 画板 02：圆形主发送按钮（图标 + 无障碍标签） */
+.send-button { width: 40px; min-width: 40px; height: 40px; padding: 0; border-radius: 50%; }
 .schedule-hint { display: flex; align-items: baseline; gap: 6px; margin: 8px 0 0; font-size: 11px; color: var(--text-muted); line-height: 1.6; overflow-wrap: anywhere; }
 .schedule-hint .v-icon { flex-shrink: 0; }
 .schedule-hint > span { min-width: 0; }
@@ -627,11 +662,12 @@ function openScheduleDraft(): void {
 .composer-state { display: flex; align-items: baseline; gap: 5px; margin: 8px 0 0; color: var(--text-muted); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 .composer-state .v-icon { flex-shrink: 0; }
 @media (max-width: 700px) {
-  .composer { padding: 12px 14px 14px; }
+  .composer { padding: 10px 14px 12px; }
   .recipient-row p { flex-basis: 100%; }
-  .composer-box { padding: 11px; }
+  .composer-box { padding: 10px; border-radius: 16px; }
   .composer-box textarea { min-height: 50px; }
   .composer-footer > span { font-size: 9px; }
+  .send-button { width: 36px; min-width: 36px; height: 36px; }
 }
 @media (prefers-reduced-motion: reduce) { .composer-box { transition: none; } }
 </style>

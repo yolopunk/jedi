@@ -1,0 +1,460 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-27T13:37:09Z"
+  },
+  "title": "Jedi · 个人助手",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [
+    {
+      "id": "assistant",
+      "name": "01  个人助手"
+    },
+    {
+      "id": "apps",
+      "name": "02  应用、壁纸与 Hosts"
+    },
+    {
+      "id": "media",
+      "name": "03  截图与播客"
+    }
+  ],
+  "boards": {
+    "Main.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1320,
+      "h": 880,
+      "title": "01  开始体验",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14,
+      "page": "assistant"
+    },
+    "Chat.dc.html": {
+      "x": 1400,
+      "y": 0,
+      "w": 1320,
+      "h": 880,
+      "title": "02  对话审批",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14,
+      "page": "assistant"
+    },
+    "Inbox.dc.html": {
+      "x": 2800,
+      "y": 0,
+      "w": 1320,
+      "h": 880,
+      "title": "03  搜索",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14,
+      "page": "assistant"
+    },
+    "Tasks.dc.html": {
+      "x": 0,
+      "y": 1360,
+      "w": 1320,
+      "h": 880,
+      "title": "04  自动化",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14,
+      "page": "assistant"
+    },
+    "Schedule.dc.html": {
+      "x": 1400,
+      "y": 1360,
+      "w": 1320,
+      "h": 880,
+      "title": "05  计划编辑",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14,
+      "page": "assistant"
+    },
+    "Report.dc.html": {
+      "x": 2800,
+      "y": 1360,
+      "w": 1320,
+      "h": 880,
+      "title": "06  播客摘要",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14,
+      "page": "assistant"
+    },
+    "Tools.dc.html": {
+      "x": 0,
+      "y": 2720,
+      "w": 1320,
+      "h": 880,
+      "title": "07  工具库",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14,
+      "page": "assistant"
+    },
+    "Quick.dc.html": {
+      "x": 1400,
+      "y": 2720,
+      "w": 1320,
+      "h": 880,
+      "title": "08  快速问答",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14,
+      "page": "assistant"
+    },
+    "Space.dc.html": {
+      "x": 2800,
+      "y": 2720,
+      "w": 1320,
+      "h": 880,
+      "title": "09  项目空间",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14,
+      "page": "assistant"
+    },
+    "Settings.dc.html": {
+      "x": 0,
+      "y": 4080,
+      "w": 1320,
+      "h": 880,
+      "title": "10  外观",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14,
+      "page": "assistant"
+    },
+    "Agents.dc.html": {
+      "x": 1400,
+      "y": 4080,
+      "w": 1320,
+      "h": 880,
+      "title": "11  执行器",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14,
+      "page": "assistant"
+    },
+    "Privacy.dc.html": {
+      "x": 2800,
+      "y": 4080,
+      "w": 1320,
+      "h": 880,
+      "title": "12  权限记忆",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14,
+      "page": "assistant"
+    },
+    "Apps.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1320,
+      "h": 880,
+      "title": "13  全部应用",
+      "page": "apps",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14
+    },
+    "Pins.dc.html": {
+      "x": 1400,
+      "y": 0,
+      "w": 1320,
+      "h": 880,
+      "title": "14  侧栏管理",
+      "page": "apps",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14
+    },
+    "Walls.dc.html": {
+      "x": 2800,
+      "y": 0,
+      "w": 1320,
+      "h": 880,
+      "title": "15  知识壁纸",
+      "page": "apps",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14
+    },
+    "Wall.dc.html": {
+      "x": 4200,
+      "y": 0,
+      "w": 1320,
+      "h": 880,
+      "title": "16  壁纸预览",
+      "page": "apps",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14
+    },
+    "Hosts.dc.html": {
+      "x": 0,
+      "y": 1360,
+      "w": 1320,
+      "h": 880,
+      "title": "17  Hosts 管理",
+      "page": "apps",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14
+    },
+    "Entry.dc.html": {
+      "x": 1400,
+      "y": 1360,
+      "w": 1320,
+      "h": 880,
+      "title": "18  修改映射",
+      "page": "apps",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14
+    },
+    "Sources.dc.html": {
+      "x": 2800,
+      "y": 1360,
+      "w": 1320,
+      "h": 880,
+      "title": "19  远程订阅",
+      "page": "apps",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14
+    },
+    "HostAI.dc.html": {
+      "x": 4200,
+      "y": 1360,
+      "w": 1320,
+      "h": 880,
+      "title": "20  冲突检查",
+      "page": "apps",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14
+    },
+    "Capture.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1320,
+      "h": 880,
+      "title": "21  截图库",
+      "page": "media",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14
+    },
+    "Mark.dc.html": {
+      "x": 1400,
+      "y": 0,
+      "w": 1320,
+      "h": 880,
+      "title": "22  截图编辑",
+      "page": "media",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14
+    },
+    "Beauty.dc.html": {
+      "x": 2800,
+      "y": 0,
+      "w": 1320,
+      "h": 880,
+      "title": "23  图片美化",
+      "page": "media",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14
+    },
+    "Ocr.dc.html": {
+      "x": 0,
+      "y": 1360,
+      "w": 1320,
+      "h": 880,
+      "title": "24  文字识别",
+      "page": "media",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14
+    },
+    "Record.dc.html": {
+      "x": 1400,
+      "y": 1360,
+      "w": 1320,
+      "h": 880,
+      "title": "25  录屏控制",
+      "page": "media",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14
+    },
+    "ShotAI.dc.html": {
+      "x": 2800,
+      "y": 1360,
+      "w": 1320,
+      "h": 880,
+      "title": "26  看图问答",
+      "page": "media",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14
+    },
+    "Podcast.dc.html": {
+      "x": 0,
+      "y": 2720,
+      "w": 1320,
+      "h": 880,
+      "title": "27  播客",
+      "page": "media",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14
+    },
+    "Sub.dc.html": {
+      "x": 1400,
+      "y": 2720,
+      "w": 1320,
+      "h": 880,
+      "title": "28  添加订阅",
+      "page": "media",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14
+    },
+    "Player.dc.html": {
+      "x": 2800,
+      "y": 2720,
+      "w": 1320,
+      "h": 880,
+      "title": "29  节目播放",
+      "page": "media",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 14
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "Chat.dc.html",
+    "Inbox.dc.html",
+    "Tasks.dc.html",
+    "Schedule.dc.html",
+    "Report.dc.html",
+    "Tools.dc.html",
+    "Quick.dc.html",
+    "Space.dc.html",
+    "Settings.dc.html",
+    "Agents.dc.html",
+    "Privacy.dc.html",
+    "Apps.dc.html",
+    "Pins.dc.html",
+    "Walls.dc.html",
+    "Wall.dc.html",
+    "Hosts.dc.html",
+    "Entry.dc.html",
+    "Sources.dc.html",
+    "HostAI.dc.html",
+    "Capture.dc.html",
+    "Mark.dc.html",
+    "Beauty.dc.html",
+    "Ocr.dc.html",
+    "Record.dc.html",
+    "ShotAI.dc.html",
+    "Podcast.dc.html",
+    "Sub.dc.html",
+    "Player.dc.html"
+  ],
+  "notes": {
+    "group0": {
+      "kind": "title1",
+      "x": 0,
+      "y": -342,
+      "text": "01   /   日常对话",
+      "maxW": 4120,
+      "page": "assistant"
+    },
+    "group1": {
+      "kind": "title1",
+      "x": 0,
+      "y": 1018,
+      "text": "02   /   自动化与结果",
+      "maxW": 4120,
+      "page": "assistant"
+    },
+    "group2": {
+      "kind": "title1",
+      "x": 0,
+      "y": 2378,
+      "text": "03   /   桌面工具与项目",
+      "maxW": 4120,
+      "page": "assistant"
+    },
+    "group3": {
+      "kind": "title1",
+      "x": 0,
+      "y": 3738,
+      "text": "04   /   个人偏好与权限",
+      "maxW": 4120,
+      "page": "assistant"
+    },
+    "apps0": {
+      "kind": "title1",
+      "text": "导航与应用",
+      "x": 0,
+      "y": -342,
+      "maxW": 2720,
+      "page": "apps"
+    },
+    "apps1": {
+      "kind": "title1",
+      "text": "壁纸图库与桌面布局",
+      "x": 2800,
+      "y": -342,
+      "maxW": 2720,
+      "page": "apps"
+    },
+    "apps2": {
+      "kind": "title1",
+      "text": "Hosts 与远程订阅",
+      "x": 0,
+      "y": 1018,
+      "maxW": 5520,
+      "page": "apps"
+    },
+    "apps3": {
+      "kind": "title1",
+      "text": "截图与编辑",
+      "x": 0,
+      "y": -342,
+      "maxW": 4120,
+      "page": "media"
+    },
+    "apps4": {
+      "kind": "title1",
+      "text": "识别、录屏与问答",
+      "x": 0,
+      "y": 1018,
+      "maxW": 4120,
+      "page": "media"
+    },
+    "apps5": {
+      "kind": "title1",
+      "text": "播客与订阅",
+      "x": 0,
+      "y": 2378,
+      "maxW": 4120,
+      "page": "media"
+    }
+  },
+  "designSystems": []
+}

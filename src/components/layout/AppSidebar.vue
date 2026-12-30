@@ -1,507 +1,570 @@
 <template>
-    <div
-        class="sidebar-wrapper"
-        :class="{ 'sidebar-collapsed': isCollapsed, 'is-resizing': isResizing }"
-        :style="{ width: isCollapsed ? '64px' : `${width}px` }"
-    >
-        <aside
-            id="app-navigation"
-            class="jedi-sidebar d-flex flex-column"
-            :class="{ 'sidebar-collapsed': isCollapsed }"
-            style="width: 100%"
-        >
-            <!-- Logo Area -->
-            <div class="d-flex flex-column align-center logo-area">
-                <div
-                    class="grogu-pod-container mb-1"
-                    :class="{ 'mini-pod': isCollapsed }"
-                >
-                    <img :src="logoSrc" alt="Jedi Logo" class="app-logo" />
-                </div>
-
-                <!-- Title/Subtitle -->
-                <div
-                    v-if="!isCollapsed"
-                    class="text-center px-2 fade-transition"
-                    style="max-width: 100%"
-                >
-                    <h2 class="text-h6 font-weight-bold sidebar-title">
-                        {{ $t("sidebar.title") }}
-                    </h2>
-                    <div class="text-caption sidebar-subtitle">
-                        {{ $t("sidebar.subtitle") }}
-                    </div>
-                </div>
-            </div>
-
-            <!-- Navigation -->
-            <v-list nav class="pa-2 mt-2 flex-grow-1">
-                <v-list-item
-                    v-for="item in navItems"
-                    :key="item.to"
-                    :to="item.to"
-                    :aria-label="$t(item.tooltipKey)"
-                    :active="item.to === '/agents' ? route.path.startsWith('/agents') : undefined"
-                    :data-testid="item.to === '/agents' ? 'sidebar-agents' : undefined"
-                    rounded="lg"
-                    class="mb-2 sidebar-item"
-                    color="primary"
-                    active-class="v-list-item--active"
-                    :slim="isCollapsed"
-                    :class="{ 'justify-center': isCollapsed }"
-                >
-                    <template v-slot:prepend>
-                        <div
-                            class="sidebar-icon-container"
-                            :class="{ 'mr-3': !isCollapsed }"
-                        >
-                            <v-icon :icon="item.icon" size="20"></v-icon>
-                        </div>
-                    </template>
-                    <v-list-item-title
-                        v-if="!isCollapsed"
-                        class="font-weight-medium nav-text"
-                        >{{ $t(item.tooltipKey) }}</v-list-item-title
-                    >
-                    <v-tooltip
-                        v-if="isCollapsed"
-                        activator="parent"
-                        location="right"
-                        >{{ $t(item.tooltipKey) }}</v-tooltip
-                    >
-                </v-list-item>
-            </v-list>
-
-            <!-- Footer Clock -->
-            <div v-if="!isCollapsed" class="sidebar-footer">
-                <div class="footer-time">{{ currentTime }}</div>
-            </div>
-        </aside>
-
-        <!-- Resize Handle -->
-        <div
-            class="resize-handle"
-            :class="{ 'is-resizing': isResizing }"
-            role="separator"
-            tabindex="0"
-            aria-orientation="vertical"
-            aria-controls="app-navigation"
-            :aria-label="$t('sidebar.resize')"
-            :aria-valuemin="collapsedWidth"
-            :aria-valuemax="maxWidth"
-            :aria-valuenow="isCollapsed ? collapsedWidth : width"
-            :title="$t('sidebar.resizeHint')"
-            data-tauri-no-drag
-            @pointerdown="startResize"
-            @pointermove="doResize"
-            @pointerup="stopResize"
-            @pointercancel="stopResize"
-            @lostpointercapture="stopResize"
-            @dblclick="resetWidth"
-            @keydown="resizeWithKeyboard"
-        >
-            <div class="resize-indicator"></div>
-        </div>
+  <nav
+    class="rail"
+    :class="{ 'rail--overlay': overlay }"
+    :aria-label="$t('desktop.shell.nav.sidebar')"
+  >
+    <!-- 品牌行：logo + 标题 + 收起按钮（收起后由标题栏的展开按钮唤回） -->
+    <div class="rail-head">
+      <img class="rail-logo" :src="logoSrc" alt="" width="28" height="28" />
+      <strong class="rail-brand">{{ $t('desktop.shell.brand') }}</strong>
+      <button
+        type="button"
+        class="rail-icon-btn"
+        :aria-label="$t('desktop.shell.nav.collapse')"
+        :title="$t('desktop.shell.nav.collapse')"
+        @click="desktop.setSidebarCollapsed(true)"
+      >
+        <v-icon :icon="mdiPageLayoutSidebarLeft" size="18" />
+      </button>
     </div>
+
+    <!-- 主导航 -->
+    <RouterLink to="/home" class="nav nav-primary" :class="{ selected: isPrefix('/home') }" @click="emitNavigate">
+      <v-icon :icon="mdiPlus" size="20" />
+      <span>{{ $t('desktop.shell.nav.newChat') }}</span>
+    </RouterLink>
+    <RouterLink to="/search" class="nav" :class="{ selected: isPrefix('/search') }" @click="emitNavigate">
+      <v-icon :icon="mdiMagnify" size="18" />
+      <span>{{ $t('desktop.shell.nav.search') }}</span>
+    </RouterLink>
+    <RouterLink to="/automation" class="nav" :class="{ selected: isPrefix('/automation') }" @click="emitNavigate">
+      <v-icon :icon="mdiClockOutline" size="18" />
+      <span>{{ $t('desktop.shell.nav.automation') }}</span>
+    </RouterLink>
+
+    <!-- 应用分组：可折叠，右侧入口直达管理页 -->
+    <div class="appgroup">
+      <button
+        type="button"
+        class="appgroup-toggle"
+        :aria-expanded="desktop.appsExpanded"
+        :aria-label="$t('desktop.shell.nav.expandApps')"
+        @click="desktop.toggleAppsExpanded()"
+      >
+        <span>{{ $t('desktop.shell.nav.appsGroup') }}</span>
+        <v-icon :icon="mdiChevronDown" size="14" :class="{ 'chevron-folded': !desktop.appsExpanded }" />
+      </button>
+      <RouterLink
+        to="/apps/pins"
+        class="manage-link"
+        :class="{ selected: isPrefix('/apps/pins') }"
+        :aria-label="$t('desktop.shell.nav.manage')"
+        :title="$t('desktop.shell.nav.manage')"
+        @click="emitNavigate"
+      >
+        <v-icon :icon="mdiPageLayoutSidebarLeft" size="15" />
+      </RouterLink>
+    </div>
+    <template v-if="desktop.appsExpanded">
+      <RouterLink
+        v-for="app in desktop.pinnedApps"
+        :key="app.id"
+        :to="app.path"
+        class="nav"
+        :class="{ selected: isPrefix(app.path) }"
+        @click="emitNavigate"
+      >
+        <v-icon :icon="app.icon" size="18" />
+        <span class="nav-text">{{ $t(app.nameKey) }}</span>
+      </RouterLink>
+    </template>
+    <RouterLink to="/apps" class="nav" :class="{ selected: route.path === '/apps' }" @click="emitNavigate">
+      <v-icon :icon="mdiViewGridOutline" size="18" />
+      <span>{{ $t('desktop.shell.nav.allApps') }}</span>
+    </RouterLink>
+
+    <!-- 项目对话：真实群组最近记录 -->
+    <template v-if="recentGroups.length">
+      <div class="rail-label">{{ $t('desktop.shell.sections.projects') }}</div>
+      <button
+        v-for="item in recentGroups"
+        :key="item.group.id"
+        type="button"
+        class="nav"
+        :class="{ selected: route.path === '/agents' && agents.currentGroupId === item.group.id }"
+        @click="openGroup(item.group)"
+      >
+        <v-icon :icon="mdiFolderOutline" size="18" />
+        <span class="nav-text">{{ item.group.name }}</span>
+        <span v-if="item.state === 'running'" class="appstatus is-running">
+          {{ $t('desktop.shell.recent.running') }}
+        </span>
+        <span v-else-if="item.state === 'pending'" class="appstatus is-pending">
+          {{ $t('desktop.shell.recent.pending') }}
+        </span>
+        <span v-else class="nav-time">{{ shortTime(item.group.updatedAt) }}</span>
+      </button>
+    </template>
+
+    <!-- 个人对话：真实会话最近记录 -->
+    <template v-if="recentSessions.length">
+      <div class="rail-label">{{ $t('desktop.shell.sections.personal') }}</div>
+      <button
+        v-for="session in recentSessions"
+        :key="session.id"
+        type="button"
+        class="nav"
+        :class="{ selected: isPrefix('/agents/chat') && chat.currentSessionId === session.id }"
+        @click="openSession(session)"
+      >
+        <v-icon :icon="mdiMessageOutline" size="18" />
+        <span class="nav-text">{{ session.title || $t('desktop.shell.recent.empty') }}</span>
+        <span class="nav-time">{{ shortTime(session.updated_at) }}</span>
+      </button>
+    </template>
+
+    <!-- 底部固定入口：设置 -->
+    <div class="rail-foot">
+      <button type="button" class="nav settings-row" @click="openSettings">
+        <v-icon :icon="mdiCog" size="18" />
+        <span>{{ $t('desktop.shell.sections.settings') }}</span>
+        <v-icon :icon="mdiChevronRight" size="13" class="foot-chevron" />
+      </button>
+    </div>
+  </nav>
 </template>
 
 <script setup lang="ts">
-import { mdiCrop, mdiDns, mdiPodcast, mdiRobot, mdiToolboxOutline, mdiWallpaper } from '@mdi/js'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import {
+  mdiChevronDown,
+  mdiChevronRight,
+  mdiClockOutline,
+  mdiCog,
+  mdiFolderOutline,
+  mdiMagnify,
+  mdiMessageOutline,
+  mdiPageLayoutSidebarLeft,
+  mdiPlus,
+  mdiViewGridOutline,
+} from '@mdi/js'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
 import { useTheme } from '@/composables/useTheme'
+import { useAgentsStore } from '@/stores/agents'
+import { useAiChatStore } from '@/stores/aiChat'
+import { useDesktopStore } from '@/stores/desktop'
+import { ACTIVE_AGENT_RUN_STATUSES, type AgentGroup } from '@/types/agents'
 
-const props = defineProps<{
-  collapsed?: boolean
+defineProps<{
+  /** 小窗下 rail 以覆盖抽屉呈现，点按导航后自动收回。 */
+  overlay?: boolean
 }>()
 
-const emit = defineEmits<{
-  (e: 'update:width', width: number): void
-  (e: 'update:collapsed', collapsed: boolean): void
-}>()
+const emit = defineEmits<(e: 'navigate') => void>()
 
-// Use the transparent brand mark so the logo belongs to the sidebar surface.
-const { isDark } = useTheme()
+const { locale } = useI18n()
 const route = useRoute()
+const router = useRouter()
+const desktop = useDesktopStore()
+const agents = useAgentsStore()
+const chat = useAiChatStore()
 
+// 使用透明品牌标记，与侧栏底色融为一体（深浅色各一份）。
+const { isDark } = useTheme()
 const logoSrc = computed(() =>
   isDark.value
     ? '/branding/jedi-mark-white.svg?v=jedi-koala-20261003'
     : '/branding/jedi-mark.svg?v=jedi-koala-20261003'
 )
 
-const navItems = [
-  { to: '/agents', icon: mdiRobot, tooltipKey: 'sidebar.agents' },
-  { to: '/skills', icon: mdiToolboxOutline, tooltipKey: 'sidebar.skills' },
-  { to: '/hosts', icon: mdiDns, tooltipKey: 'sidebar.hostsManager' },
-  { to: '/wallpapers', icon: mdiWallpaper, tooltipKey: 'sidebar.wallpapers' },
-  { to: '/podcast', icon: mdiPodcast, tooltipKey: 'sidebar.podcast' },
-  { to: '/screenshot', icon: mdiCrop, tooltipKey: 'sidebar.screenshot' },
-]
+const GROUP_LIMIT = 4
+const SESSION_LIMIT = 4
 
-// Expanded widths resize continuously. Pulling past the minimum snaps to the
-// compact icon rail so the handle's true minimum matches the visible layout.
-const defaultWidth = 220
-const collapsedWidth = 64
-const minWidth = 176
-const collapseThreshold = minWidth - 24
-const maxWidth = 320
-const width = ref(defaultWidth)
-const isResizing = ref(false)
-const isCollapsed = computed({
-  get: () => props.collapsed ?? false,
-  set: value => emit('update:collapsed', value),
-})
-const currentTime = ref('')
-let startX = 0
-let startWidth = 0
-let dragHandle: HTMLElement | null = null
-let activePointer: number | null = null
-let timeInterval: number | null = null
+type GroupState = 'running' | 'pending' | null
 
-watch(
-  () => props.collapsed,
-  collapsed => {
-    if (collapsed) stopResize()
-  }
+interface RecentGroupItem {
+  group: AgentGroup
+  state: GroupState
+}
+
+/** 群组按最近更新排序；运行中/待确认优先于静默群组的相对时间展示。 */
+function groupState(group: AgentGroup): GroupState {
+  if (group.runs.some(run => ACTIVE_AGENT_RUN_STATUSES.has(run.status))) return 'running'
+  if (agents.approvals.some(approval => approval.groupId === group.id)) return 'pending'
+  return null
+}
+
+const recentGroups = computed<RecentGroupItem[]>(() =>
+  [...agents.groups]
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, GROUP_LIMIT)
+    .map(group => ({ group, state: groupState(group) }))
 )
 
-function startResize(event: PointerEvent) {
-  if (event.button !== 0 || isResizing.value) return
-  event.preventDefault()
-  dragHandle = event.currentTarget as HTMLElement
-  dragHandle.focus({ preventScroll: true })
-  dragHandle.setPointerCapture(event.pointerId)
-  activePointer = event.pointerId
-  startX = event.clientX
-  startWidth = isCollapsed.value ? collapsedWidth : width.value
-  isResizing.value = true
-  document.body.classList.add('sidebar-resizing')
+const recentSessions = computed(() =>
+  [...chat.sessions]
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+    .slice(0, SESSION_LIMIT)
+)
+
+function isPrefix(path: string): boolean {
+  return route.path === path || route.path.startsWith(`${path}/`)
 }
 
-function doResize(event: PointerEvent) {
-  if (!isResizing.value || event.pointerId !== activePointer) return
-  const delta = event.clientX - startX
-  // A collapsed rail only opens after a deliberate outward drag.
-  if (isCollapsed.value && delta <= 12) return
-  if (isCollapsed.value) {
-    isCollapsed.value = false
-    startX = event.clientX
-    startWidth = minWidth
-  }
-  const nextWidth = startWidth + event.clientX - startX
-  if (nextWidth <= collapseThreshold) {
-    isCollapsed.value = true
-    emit('update:width', collapsedWidth)
-    return
-  }
-  width.value = Math.round(Math.min(maxWidth, Math.max(minWidth, nextWidth)))
-  emit('update:width', width.value)
+let timeTimer: number | null = null
+// 相对时间的时钟基准：模板渲染读取该 ref，每分钟推进一次即可整体刷新。
+const now = ref(Date.now())
+
+/** 相对时间（与 AiChat 会话列表同风格），无法解析时返回空串。 */
+function shortTime(iso: string): string {
+  // 读取 now 使本函数纳入响应式追踪，定时器推进后列表时间随之刷新。
+  void now.value
+  const time = Date.parse(iso)
+  if (!Number.isFinite(time)) return ''
+  const diff = Date.now() - time
+  const rtf = new Intl.RelativeTimeFormat(locale.value, { numeric: 'auto' })
+  if (diff < 60_000) return rtf.format(0, 'minute')
+  if (diff < 3_600_000) return rtf.format(-Math.floor(diff / 60_000), 'minute')
+  if (diff < 86_400_000) return rtf.format(-Math.floor(diff / 3_600_000), 'hour')
+  return rtf.format(-Math.floor(diff / 86_400_000), 'day')
 }
 
-function stopResize() {
-  if (!isResizing.value) return
-  isResizing.value = false
-  const handle = dragHandle
-  const pointer = activePointer
-  dragHandle = null
-  activePointer = null
-  if (pointer !== null && handle?.hasPointerCapture(pointer)) handle.releasePointerCapture(pointer)
-  document.body.classList.remove('sidebar-resizing')
-  saveWidth()
+function emitNavigate(): void {
+  emit('navigate')
 }
 
-function resetWidth() {
-  stopResize()
-  width.value = defaultWidth
-  isCollapsed.value = false
-  emit('update:width', width.value)
-  saveWidth()
+async function openGroup(group: AgentGroup): Promise<void> {
+  emitNavigate()
+  await router.push('/agents')
+  // 跳转完成后再选中，避免与视图挂载时的 init() 竞争 currentGroupId。
+  agents.selectGroup(group.id)
 }
 
-function resizeWithKeyboard(event: KeyboardEvent) {
-  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter'].includes(event.key)) return
-  event.preventDefault()
-  stopResize()
-  if (event.key === 'Enter') {
-    isCollapsed.value = !isCollapsed.value
-    return
-  }
-  if (event.key === 'Home') {
-    isCollapsed.value = true
-    emit('update:width', collapsedWidth)
-    return
-  }
-  const step = event.shiftKey ? 32 : 8
-  const next =
-    event.key === 'End'
-      ? maxWidth
-      : (isCollapsed.value ? minWidth : width.value) + (event.key === 'ArrowRight' ? step : -step)
-  if (!isCollapsed.value && event.key === 'ArrowLeft' && next <= minWidth) {
-    isCollapsed.value = true
-    emit('update:width', collapsedWidth)
-    return
-  }
-  width.value = Math.min(maxWidth, Math.max(minWidth, next))
-  isCollapsed.value = false
-  emit('update:width', width.value)
-  saveWidth()
+async function openSession(session: { id: string }): Promise<void> {
+  emitNavigate()
+  // loadSessions 不回写 currentSessionId，先选中再跳转即可直达该会话。
+  chat.currentSessionId = session.id
+  await router.push('/agents/chat')
 }
 
-function updateTime() {
-  const now = new Date()
-  currentTime.value = now.toLocaleTimeString('en-US', { hour12: false })
+function openSettings(): void {
+  emitNavigate()
+  void router.push('/settings/general')
 }
 
 onMounted(() => {
-  try {
-    const savedWidth = Number(localStorage.getItem('jedi-sidebar-width'))
-    if (Number.isFinite(savedWidth) && savedWidth > collapsedWidth) {
-      width.value = Math.min(maxWidth, Math.max(minWidth, savedWidth))
-    }
-  } catch {
-    /* Storage may be unavailable; keep the default width. */
-  }
-  window.addEventListener('blur', stopResize)
-  updateTime()
-  timeInterval = window.setInterval(updateTime, 1000)
+  // 幂等加载：视图自身也会 init/loadSessions，重复调用被各自守卫拦截。
+  void agents.init().catch(() => undefined)
+  void chat.loadSessions().catch(() => undefined)
+  timeTimer = window.setInterval(() => {
+    now.value = Date.now()
+  }, 60_000)
 })
 
-function saveWidth() {
-  try {
-    localStorage.setItem('jedi-sidebar-width', width.value.toString())
-  } catch {
-    /* Resizing remains usable when storage is unavailable. */
-  }
-}
-
 onUnmounted(() => {
-  stopResize()
-  window.removeEventListener('blur', stopResize)
-  if (timeInterval) {
-    clearInterval(timeInterval)
+  if (timeTimer) {
+    clearInterval(timeTimer)
+    timeTimer = null
   }
 })
 </script>
 
 <style scoped>
-.sidebar-wrapper {
-    position: relative;
-    height: 100%;
-    transition: width var(--motion-normal) var(--ease-out);
-    overflow: visible;
-    flex-shrink: 0;
-    z-index: 90;
+/* 对应设计稿 .desktop.rail：soft 底色 + 右侧 hairline，固定 248px，小窗以覆盖抽屉呈现 */
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 248px;
+  flex-shrink: 0;
+  height: 100%;
+  padding: 12px 12px 14px;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  font-family: var(--jedi-font-ui);
+  user-select: none;
 }
 
-.jedi-sidebar {
-    border-right: 1px solid var(--border);
-    background: var(--bg-sidebar);
-    height: 100%;
-    overflow-x: hidden;
-    overflow-y: auto;
-    font-family: var(--jedi-font-ui);
+.rail--overlay {
+  position: fixed;
+  top: var(--title-bar-height, 32px);
+  bottom: 0;
+  left: 0;
+  z-index: 90;
+  width: min(290px, 88vw);
+  box-shadow: var(--shadow-lg);
 }
 
-/* Custom Scrollbar for Sidebar */
-.jedi-sidebar::-webkit-scrollbar {
-    width: 4px;
+.rail::-webkit-scrollbar {
+  width: 4px;
 }
-.jedi-sidebar::-webkit-scrollbar-track {
-    background: transparent;
+.rail::-webkit-scrollbar-track {
+  background: transparent;
 }
-.jedi-sidebar::-webkit-scrollbar-thumb {
-    background: rgb(var(--text-rgb) / 0.2);
-    border-radius: 2px;
-}
-.jedi-sidebar::-webkit-scrollbar-thumb:hover {
-    background: rgb(var(--text-rgb) / 0.32);
+.rail::-webkit-scrollbar-thumb {
+  background: rgb(var(--text-rgb) / 0.2);
+  border-radius: 2px;
 }
 
-.logo-area {
-    border-bottom: 1px solid var(--border);
-    padding: 18px 8px 14px !important;
+.rail-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 2px 12px;
 }
 
-/* Collapsed logo area */
-.sidebar-collapsed .logo-area {
-    padding: 12px 8px !important;
+.rail-logo {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
 }
 
-.grogu-pod-container {
-    position: relative;
-    width: 56px;
-    height: 56px;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    transition: all 0.3s ease;
+.rail-brand {
+  flex: 1;
+  min-width: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
+  color: var(--text);
+  line-height: 1.2;
 }
 
-.grogu-pod-container.mini-pod {
-    width: 36px;
-    height: 36px;
-    margin-bottom: 4px !important;
+.rail-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background var(--motion-fast) ease, color var(--motion-fast) ease;
 }
 
-.app-logo {
-    width: 44px;
-    height: 44px;
-    object-fit: contain;
-    transition: all 0.3s ease;
-    z-index: 2;
-    border-radius: 0;
-    position: relative;
+.rail-icon-btn:hover {
+  background: rgb(var(--text-rgb) / 0.06);
+  color: var(--text);
 }
 
-.mini-pod .app-logo {
-    width: 28px;
-    height: 28px;
+/* 导航行（设计稿 .rail .nav）：sub 图标 + 文案，hover 亮起，selected 蓝染 */
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 34px;
+  flex-shrink: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
 }
 
-.sidebar-title {
-    font-size: 13px !important;
-    font-weight: 600 !important;
-    letter-spacing: 0.5px;
-    color: var(--text) !important;
-    font-family: var(--jedi-font-ui);
+.nav :deep(.v-icon) {
+  color: var(--text-subtle);
+  flex-shrink: 0;
 }
 
-.sidebar-subtitle {
-    font-size: 10px !important;
-    color: var(--text-subtle) !important;
-    letter-spacing: 0.5px;
+.nav:hover {
+  background: rgb(var(--text-rgb) / 0.05);
+  color: var(--text);
 }
 
-/* Ensure icons center in collapsed mode. These classes land on the item's
-   root element, so no :deep() — Vuetify lays items out as a grid for text
-   alignment; a flex rail centers the lone prepend icon. */
-.sidebar-item.justify-center {
-    display: flex;
-    justify-content: center !important;
-    padding-inline: 0 !important;
-    min-width: 0 !important;
+.nav:hover :deep(.v-icon) {
+  color: var(--text-muted);
 }
 
-.sidebar-item.justify-center :deep(.v-list-item__content) {
-    display: none !important;
+.nav.selected {
+  background: rgb(var(--accent-rgb) / 0.1);
+  color: var(--accent);
+  font-weight: 600;
 }
 
-.sidebar-item.justify-center :deep(.v-list-item__spacer) {
-    display: none !important;
-    width: 0 !important;
-    flex: none !important;
+.nav.selected :deep(.v-icon) {
+  color: var(--accent);
 }
 
-.sidebar-item.justify-center :deep(.v-list-item__prepend) {
-    margin-inline: 0 !important;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    width: auto;
-    flex: none !important;
-}
-
-.sidebar-item.justify-center .sidebar-icon-container {
-    margin-right: 0 !important;
-    margin-left: 0 !important;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    transform: translateX(0.5px);
-}
-
-/* Sidebar Item — quiet neutral highlight (ChatGPT/Claude style) */
-.sidebar-item {
-    transition: background 0.15s ease;
-    position: relative;
-    border-radius: 6px !important;
-    overflow: hidden;
-}
-
-.sidebar-item :deep(.v-list-item) {
-    border-radius: 6px !important;
-    position: relative;
-}
-
-.sidebar-item.v-list-item--active :deep(.v-list-item) {
-    background: rgb(var(--text-rgb) / 0.08) !important;
-}
-
-.sidebar-item:hover :deep(.v-list-item) {
-    background: rgb(var(--text-rgb) / 0.05) !important;
+.nav:focus-visible,
+.rail-icon-btn:focus-visible,
+.appgroup-toggle:focus-visible,
+.manage-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .nav-text {
-    font-size: 13px;
-    font-weight: 500;
-    letter-spacing: 0;
-    color: var(--text-muted);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.sidebar-item.v-list-item--active .nav-text {
-    color: var(--text);
+/* 新对话：白卡 + hairline + 轻投影的主按钮（设计稿 .rail .nav.primary） */
+.nav-primary {
+  margin-bottom: 6px;
+  min-height: 36px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+  font-weight: 500;
 }
 
-/* Sidebar Footer */
-.sidebar-footer {
-    padding: 8px 12px 10px;
-    border-top: 1px solid var(--border);
+.nav-primary :deep(.v-icon) {
+  color: var(--accent);
 }
 
-.footer-time {
-    font-size: 10px;
-    color: var(--text-subtle);
-    font-family: var(--jedi-font-ui);
-    text-align: center;
+.nav-primary:hover {
+  background: rgb(var(--accent-rgb) / 0.08);
+  border-color: var(--border-strong);
+  color: var(--accent);
 }
 
-/* Wide hit target, quiet hairline and a visible grip in both themes. */
-.sidebar-wrapper.is-resizing { transition: none; }
-:global(body.sidebar-resizing), :global(body.sidebar-resizing *) {
-    cursor: col-resize !important;
-    user-select: none !important;
+/* 应用分组头：折叠开关 + 管理入口（设计稿 .rail .appgroup） */
+.appgroup {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 0 12px;
+  color: var(--text-muted);
+  font-size: 12px;
 }
-.resize-handle {
-    position: absolute;
-    inset: 0 -6px 0 auto;
-    width: 12px;
-    cursor: col-resize;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    touch-action: none;
-    outline: none;
+
+.appgroup-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
-.resize-handle::before {
-    content: '';
-    position: absolute;
-    inset: 12px 5px;
-    border-radius: 2px;
-    background: var(--border);
-    transition: background var(--motion-fast), box-shadow var(--motion-fast);
+
+.appgroup-toggle :deep(.v-icon) {
+  transition: transform var(--motion-fast) ease;
 }
-.resize-indicator {
-    position: relative;
-    width: 4px;
-    height: 32px;
-    border-radius: 4px;
-    background: var(--text-subtle);
-    opacity: .45;
-    transition: height var(--motion-fast), background var(--motion-fast), opacity var(--motion-fast);
+
+.chevron-folded {
+  transform: rotate(-90deg);
 }
-.resize-handle:is(:hover, :focus-visible, .is-resizing)::before {
-    background: var(--border-strong);
+
+.manage-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  border-radius: 7px;
+  color: var(--text-subtle);
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
 }
-.resize-handle:is(:hover, :focus-visible, .is-resizing) .resize-indicator {
-    height: 48px;
-    opacity: 1;
-    background: var(--accent);
+
+.manage-link:hover {
+  background: rgb(var(--text-rgb) / 0.06);
+  color: var(--text);
 }
-.resize-handle:focus-visible { outline: none; }
-.resize-handle:focus-visible .resize-indicator { box-shadow: 0 0 0 3px var(--bg-sidebar), 0 0 0 5px var(--accent); }
+
+.manage-link.selected {
+  background: rgb(var(--accent-rgb) / 0.1);
+  color: var(--accent);
+}
+
+/* 分区标签（设计稿 .rail .label） */
+.rail-label {
+  margin: 14px 12px 4px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.5px;
+  color: var(--text-subtle);
+  flex-shrink: 0;
+}
+
+/* 群组/会话状态点（设计稿 .appstatus） */
+.appstatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.appstatus::before {
+  content: '';
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.appstatus.is-running {
+  color: var(--accent);
+}
+
+.appstatus.is-pending {
+  color: var(--warning);
+}
+
+.nav-time {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--text-subtle);
+  white-space: nowrap;
+}
+
+/* 底部设置入口（设计稿 rail 底部用户行） */
+.rail-foot {
+  margin-top: auto;
+  padding-top: 14px;
+}
+
+.settings-row {
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  padding-top: 12px;
+  min-height: 44px;
+  color: var(--text);
+}
+
+.settings-row :deep(.v-icon) {
+  color: var(--text-muted);
+}
+
+.settings-row:hover {
+  background: transparent;
+  color: var(--accent);
+}
+
+.settings-row:hover :deep(.v-icon) {
+  color: var(--accent);
+}
+
+.foot-chevron {
+  margin-left: auto;
+  color: var(--text-subtle) !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
-    .sidebar-wrapper, .resize-handle::before, .resize-indicator { transition: none; }
+  .rail-icon-btn,
+  .nav,
+  .manage-link,
+  .appgroup-toggle :deep(.v-icon) {
+    transition: none;
+  }
 }
 </style>

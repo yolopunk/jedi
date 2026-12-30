@@ -211,33 +211,16 @@
           :data-approval-id="approval.id"
           data-testid="agents-approval"
         >
-          <h4>
-            <v-icon :icon="mdiShieldCheckOutline" size="16" aria-hidden="true" />
-            {{ t('agents.approvals.request', { name: approval.memberName, tool: approval.toolName }) }}
-          </h4>
-          <details open class="approval-details">
-            <summary>{{ t('agents.approvals.arguments') }}</summary>
-            <pre>{{ formatArguments(approval.args) }}</pre>
-          </details>
-          <p class="panel-hint">{{ t('agents.approvals.hint') }}</p>
-          <div class="approval-actions">
-            <button
-              type="button"
-              class="agents-button approval-allow"
-              :aria-label="t('agents.approvals.allowNamed', { name: approval.memberName })"
-              :data-approval-id="approval.id"
-              data-testid="agents-approval-allow"
-              @click="emit('approval', approval.id, true)"
-            >{{ t('agents.approvals.allowOnce') }}</button>
-            <button
-              type="button"
-              class="agents-button"
-              :aria-label="t('agents.approvals.denyNamed', { name: approval.memberName })"
-              :data-approval-id="approval.id"
-              data-testid="agents-approval-deny"
-              @click="emit('approval', approval.id, false)"
-            >{{ t('agents.approvals.deny') }}</button>
-          </div>
+          <!-- 与会话内联授权卡共用一套真实语义：仅允许本次，仅作用于当前请求 -->
+          <ExecutionRequestCard
+            :tool-name="approval.toolName"
+            :member-name="approval.memberName"
+            :args-text="formatArguments(approval.args)"
+            allow-testid="agents-approval-allow"
+            deny-testid="agents-approval-deny"
+            @allow="emit('approval', approval.id, true)"
+            @deny="emit('approval', approval.id, false)"
+          />
         </article>
       </div>
     </section>
@@ -264,6 +247,7 @@ import {
 } from '@mdi/js'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import ExecutionRequestCard from '@/components/chat/ExecutionRequestCard.vue'
 import { useAgentsStore } from '@/stores/agents'
 import type { AgentApproval, AgentEngineOption, AgentGroup, AgentGroupRun } from '@/types/agents'
 import { engineStatusKey, engineSupportsMode, isActiveRun, runStatusClass } from './agent-ui'
@@ -422,7 +406,7 @@ function formatArguments(args: unknown): string {
 .member-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
 .member-actions .agents-button { min-height: 30px; padding: 4px 8px; font-size: 11px; }
 .member-tools { margin-top: 9px; font-size: 11px; color: var(--text-muted); }
-.member-tools summary, .approval-details summary { cursor: pointer; overflow-wrap: anywhere; }
+.member-tools summary { cursor: pointer; overflow-wrap: anywhere; }
 .member-tools ul { padding: 0; margin: 8px 0 0; list-style: none; }
 .member-tools li { padding: 6px 0; border-top: 1px solid var(--border); }
 .member-tools li div { display: flex; flex-wrap: wrap; gap: 3px 8px; justify-content: space-between; }
@@ -431,14 +415,7 @@ function formatArguments(args: unknown): string {
 .panel-hint { margin: 10px 0 0; font-size: 11px; line-height: 1.7; color: var(--text-muted); overflow-wrap: anywhere; }
 .approval-section { border-top: 1px solid var(--border); padding-top: 20px; }
 .approval-list { display: flex; flex-direction: column; gap: 12px; }
-.approval-card { padding: 12px; border: 1px solid rgb(var(--warning-rgb) / 0.35); border-radius: var(--radius-control); background: rgb(var(--warning-rgb) / 0.04); min-width: 0; }
-.approval-card h4 { margin: 0 0 10px; color: var(--text); font-weight: 600; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
-.approval-card h4 .v-icon { color: var(--warning); margin-right: 3px; vertical-align: text-bottom; }
-.approval-details { color: var(--text-muted); font-size: 11px; }
-.approval-details pre { margin: 7px 0 0; padding: 9px; border-radius: 5px; background: var(--bg); border: 1px solid var(--border); color: var(--text); font-family: var(--jedi-font-mono); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow-y: auto; }
-.approval-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-.approval-actions .agents-button { flex: 1 1 auto; padding: 6px 8px; min-height: 34px; font-size: 11px; }
-.approval-actions .approval-allow { color: var(--warning); border-color: rgb(var(--warning-rgb) / 0.5); }
+.approval-card { min-width: 0; }
 .panel-policy { margin-top: auto; padding-top: 18px; border-top: 1px solid var(--border); }
 .panel-policy p { margin: 0 0 9px; color: var(--text-muted); font-size: 11px; line-height: 1.75; overflow-wrap: anywhere; }
 .panel-policy p:first-child { color: var(--text); }

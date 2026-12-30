@@ -1,6 +1,6 @@
 import { mdiThemeLightDark, mdiWeatherNight, mdiWeatherSunny } from '@mdi/js'
 import { invoke } from '@tauri-apps/api/core'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { useStorage } from '@/composables/useStorage'
 import { vuetify } from '@/plugins/vuetify'
 
@@ -10,102 +10,48 @@ export type ThemeMode = 'light' | 'dark' | 'system'
 // 创建主题存储
 const storage = useStorage()
 
-// 检测系统主题（延迟到运行时访问window）
-let prefersDark: MediaQueryList
-
-// 主题状态
 const themeMode = ref<ThemeMode>('system')
 const isDark = ref(false)
+let revision = 0
 
-// 监听系统主题变化
-const updateSystemTheme = () => {
-  if (themeMode.value === 'system') {
-    isDark.value = prefersDark.matches
-    applyTheme()
-  }
-}
-
-// 应用主题到DOM
-const applyTheme = () => {
-  // 应用到文档根元素
-  if (isDark.value) {
-    // 同步任务栏 / 托盘图标（深色主题用深底白标，浅色主题用白底黑标）
-    invoke('set_icon_theme', { dark: isDark.value }).catch(() => {})
-    document.documentElement.classList.add('dark-theme')
-    document.documentElement.classList.remove('light-theme')
-    // 更新 Vuetify 主题
-    vuetify.theme.global.name.value = 'dark'
-  } else {
-    document.documentElement.classList.add('light-theme')
-    document.documentElement.classList.remove('dark-theme')
-    // 更新 Vuetify 主题
-    vuetify.theme.global.name.value = 'light'
-  }
-}
-
-// 设置主题
-export const setTheme = (mode: ThemeMode) => {
+function applyTheme(mode: ThemeMode) {
+  const dark =
+    mode === 'dark' ||
+    (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
   themeMode.value = mode
-
-  // 根据模式设置暗色状态
-  if (mode === 'light') {
-    isDark.value = false
-  } else if (mode === 'dark') {
-    isDark.value = true
-  } else {
-    // 系统模式，跟随系统设置
-    isDark.value = prefersDark.matches
-  }
-
-  // 保存设置到本地存储
-  storage.setItem('theme-mode', mode)
-
-  // 应用主题
-  applyTheme()
+  isDark.value = dark
+  document.documentElement.classList.toggle('dark-theme', dark)
+  document.documentElement.classList.toggle('light-theme', !dark)
+  vuetify.theme.global.name.value = dark ? 'dark' : 'light'
+  void invoke('set_icon_theme', { dark }).catch(() => {})
 }
 
-// 初始化主题
-export const initTheme = async () => {
-  // 初始化媒体查询对象（确保在客户端运行时才访问window）
-  if (typeof window !== 'undefined' && !prefersDark) {
-    prefersDark = window.matchMedia('(prefers-color-scheme: dark)')
-    isDark.value = prefersDark.matches
-  }
+function setTheme(mode: ThemeMode) {
+  revision++
+  applyTheme(mode)
+  void storage.setItem('theme-mode', mode)
+}
 
-  // 从存储中读取主题设置
-  const savedMode = await storage.getItem<ThemeMode>('theme-mode')
-  if (savedMode) {
-    setTheme(savedMode)
-  } else {
-    // 默认使用系统主题
-    setTheme('system')
+// 整个主窗口共享一个监听器。页面切换不重新读取设置。
+function initTheme() {
+  const query = window.matchMedia('(prefers-color-scheme: dark)')
+  const initial = ++revision
+  const update = () => {
+    if (themeMode.value === 'system') applyTheme('system')
+  }
+  query.addEventListener('change', update)
+  void storage.getItem<ThemeMode>('theme-mode').then(mode => {
+    if (revision !== initial) return
+    applyTheme(mode === 'dark' || mode === 'light' ? mode : 'system')
+  })
+  return () => {
+    revision++
+    query.removeEventListener('change', update)
   }
 }
 
-// 监听主题变化
-watch(themeMode, () => {
-  applyTheme()
-})
-
-// 导出组合式函数
 export function useTheme() {
-  onMounted(() => {
-    // 初始化主题
-    initTheme()
-
-    // 监听系统主题变化
-    prefersDark.addEventListener('change', updateSystemTheme)
-  })
-
-  onUnmounted(() => {
-    prefersDark.removeEventListener('change', updateSystemTheme)
-  })
-
-  return {
-    themeMode,
-    isDark,
-    setTheme,
-  }
+  return { themeMode, isDark, setTheme, initTheme }
 }
 
 export function useThemeToggle() {

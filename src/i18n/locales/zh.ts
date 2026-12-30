@@ -1,9 +1,20 @@
 import agents from './agents-zh'
 import automation from './automation-zh'
+import capture from './desktop-capture-zh'
+import chat from './desktop-chat-zh'
+import home from './desktop-home-zh'
+import hosts from './desktop-hosts-zh'
+import pod from './desktop-pod-zh'
+import settings from './desktop-settings-zh'
+import shell from './desktop-shell-zh'
+import tasks from './desktop-tasks-zh'
+import tools from './desktop-tools-zh'
+import wall from './desktop-wall-zh'
 import dispatch from './dispatch-zh'
 import podcast from './podcast-zh'
 
 export default {
+  desktop: { shell, wall, hosts, pod, capture, settings, chat, tasks, home, tools },
   agents,
   automation,
   dispatch,
@@ -897,6 +908,7 @@ export default {
     saved: '已保存：{path}',
     sentToChat: '截图已加入对话输入框',
     captureFailed: '截图失败：{message}',
+    canvasUnavailable: '无法创建导出画布，请减小图片尺寸后重试',
     recent: '最近截图',
     recentEmpty: '还没有截图，先截一张吧',
     openFolder: '打开所在文件夹',
@@ -916,6 +928,7 @@ export default {
       frameHint: '滚动中 · 已拼 {height} px',
       frameScrollHint: '在框内缓慢向下滚动',
       matchLost: '未匹配：往回滚一点再继续',
+      monitorChanged: '显示器已改变，请重新框选',
       matchLostShort: '未匹配，回滚一点再继续',
       instruction: '每次滚动保留一部分上屏内容，确认预览已更新后继续。漏拍时点击补拍。',
       failed: '截长图失败：{message}',

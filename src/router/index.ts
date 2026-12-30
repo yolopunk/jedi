@@ -13,7 +13,21 @@ import WallpaperManager from '@/views/wallpapers/WallpaperManager.vue'
 const routes: Array<RouteRecordRaw> = [
   {
     path: '/',
-    redirect: '/agents',
+    redirect: '/home',
+  },
+  { path: '/home', component: () => import('@/views/Home/index.vue') },
+  { path: '/search', component: () => import('@/views/Search/index.vue') },
+  { path: '/space', component: () => import('@/views/Space/index.vue') },
+  { path: '/tools', component: () => import('@/views/Apps/ToolsView.vue') },
+  { path: '/apps', component: () => import('@/views/Apps/index.vue') },
+  { path: '/apps/pins', component: () => import('@/views/Apps/PinsView.vue') },
+  { path: '/automation', component: () => import('@/views/Automation/index.vue') },
+  { path: '/automation/new', component: () => import('@/views/Automation/index.vue') },
+  { path: '/settings', redirect: '/settings/general' },
+  {
+    path: '/settings/:section',
+    name: 'Settings',
+    component: () => import('@/views/Settings/index.vue'),
   },
   {
     path: '/skills',
@@ -110,6 +124,18 @@ const routes: Array<RouteRecordRaw> = [
 const router = createRouter({
   history: createWebHistory(),
   routes,
+})
+
+let returnPath = '/home'
+router.afterEach((to, from, failure) => {
+  if (!failure && to.name === 'Settings' && from.name !== 'Settings') {
+    returnPath = from.matched.length && !from.meta.bare ? from.path : '/home'
+  }
+})
+router.beforeEach((to, from) => {
+  if (from.name === 'Settings' && to.fullPath === '/home' && returnPath !== '/home') {
+    return { path: returnPath, replace: true }
+  }
 })
 
 export default router

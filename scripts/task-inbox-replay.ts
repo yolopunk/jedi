@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { conversationRows, isReportSchedule, openTaskCenter, taskCenter, taskCenterSeq } from '../src/agent/taskInbox.ts'
+import { consumeTaskCenter, conversationRows, isReportSchedule, openTaskCenter, openTaskPlan, taskCenter, taskCenterSeq } from '../src/agent/taskInbox.ts'
 import {
   applyTaskNotice,
   noticeTextKey,
@@ -11,6 +11,14 @@ import {
 
 const report = '每天早上 9 点，让 Codex 查看 Jedi 项目昨天的 Git 提交，整理成一份中文日报，发送到研发群。'
 assert.ok(isReportSchedule(report))
+const sameGroupPlan = { groupId: 'g1', id: 'p2', name: 'private plan name' }
+for (let attempt = 0; attempt < 2; attempt++) {
+  const before = taskCenterSeq.value
+  openTaskPlan(sameGroupPlan)
+  assert.equal(taskCenterSeq.value, before + 1)
+  assert.deepEqual(consumeTaskCenter(), { text: '', groupId: 'g1', planId: 'p2' })
+  assert.equal(consumeTaskCenter(), undefined)
+}
 assert.ok(isReportSchedule('Every Friday at 9 send a Git report'))
 assert.equal(isReportSchedule('总结一下这个仓库的提交'), false)
 assert.equal(isReportSchedule('> ' + report + '\n依据是什么？'), false)

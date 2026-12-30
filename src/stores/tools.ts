@@ -88,13 +88,20 @@ export const useToolsStore = defineStore('tools', () => {
   }
 
   /** 启动时加载工具开关配置并应用到 registry（幂等） */
-  async function loadToolsConfig(): Promise<void> {
-    if (loaded.value) return
-    loaded.value = true
+  let loading: Promise<void> | undefined
+
+  function loadToolsConfig(): Promise<void> {
+    loading ??= restoreTools()
+    return loading
+  }
+
+  async function restoreTools(): Promise<void> {
     try {
       flagMap.value = (await getItem<ToolFlagMap>(CONFIG_KEY)) ?? {}
       syncRegistryFromConfig()
+      loaded.value = true
     } catch (e) {
+      loading = undefined
       console.error('Failed to load tools config:', e)
     }
   }

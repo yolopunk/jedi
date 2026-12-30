@@ -19,51 +19,28 @@
       <ol v-else class="message-list">
         <li v-for="row in messages" :key="row.message.id" class="message-row" :class="{ 'from-user': row.message.role === 'user' }">
           <article :data-message-id="row.message.id" :data-message-seq="row.message.seq" data-testid="agents-message">
-            <div class="message-avatar" aria-hidden="true">
-              <v-icon :icon="row.message.role === 'user' ? mdiAccountOutline : mdiRobotOutline" size="19" />
-            </div>
-            <div class="message-main">
-              <div class="message-meta">
-                <strong>{{ row.message.role === 'user' ? t('agents.thread.you') : row.message.authorName }}</strong>
-                <span v-if="row.member?.role" class="message-role">{{ row.member.role }}</span>
+            <!-- 用户消息（画板 02）：右对齐气泡，收件人与引用说明收进气泡内 -->
+            <template v-if="row.message.role === 'user'">
+              <div class="user-bubble">
+                <p v-if="row.message.recipients.length" class="message-recipients">{{ recipientLabel(row.message) }}</p>
+                <div v-if="row.message.content" class="agents-markdown" v-html="row.html"></div>
+                <p v-if="row.quotedReport" class="user-bubble-note">
+                  <v-icon :icon="mdiMessageTextOutline" size="13" aria-hidden="true" />
+                  {{ t('desktop.chat.followup.quotedReport') }}
+                </p>
+              </div>
+              <div class="user-meta-row">
+                <strong>{{ t('agents.thread.you') }}</strong>
                 <time v-if="row.timestamp" :datetime="row.message.createdAt" :title="row.timestamp.full">{{ row.timestamp.short }}</time>
               </div>
-              <p v-if="row.message.role === 'user'" class="message-recipients">{{ recipientLabel(row.message) }}</p>
-              <template v-if="row.message.delivery">
-                <!-- 只凭稳定 runId 定位任务记录，不携带群名、正文或项目路径 -->
-                <button class="agents-button quiet" type="button" @click="openTaskCenter('', undefined, row.message.runId)">
-                  {{ t('taskInbox.source') }} · {{ row.message.delivery }}
-                </button>
-                <pre class="report-content">{{ row.message.content }}</pre>
-              </template>
-              <div v-else-if="row.message.content" class="agents-markdown" v-html="row.html"></div>
-              <p v-else-if="row.active" class="message-pending">{{ t('agents.thread.pending') }}</p>
-              <div v-if="row.run" class="message-run-meta">
-                <span class="agents-badge" :class="runStatusClass(row.run)" data-testid="agents-message-run-status">
-                  <v-progress-circular v-if="row.active && row.run.status !== 'awaiting_approval'" indeterminate size="11" width="1.5" aria-hidden="true" />
-                  {{ t(`agents.status.${row.run.status}`) }}
-                </span>
-                <span v-if="row.run.model" class="message-model">{{ row.run.model }}</span>
-              </div>
-              <p v-if="row.run?.error" class="message-error" data-testid="agents-message-error">{{ row.run.error }}</p>
-              <details v-if="row.run?.tools.length" class="message-tools" data-testid="agents-message-tools">
-                <summary>{{ t('agents.thread.toolActivity', { count: row.run.tools.length }) }}</summary>
-                <ul>
-                  <li v-for="tool in row.run.tools" :key="tool.id">
-                    <div><strong>{{ tool.name }}</strong><span>{{ t(`agents.toolStatus.${tool.status}`) }}</span></div>
-                    <pre v-if="tool.detail">{{ tool.detail }}</pre>
-                  </li>
-                </ul>
-              </details>
-              <div v-if="row.message.content || row.retryable" class="message-actions">
-                <button v-if="row.message.content" class="agents-button quiet" type="button" @click="emit('quote', row.message)">
+              <div v-if="row.message.content" class="message-actions">
+                <button class="agents-button quiet" type="button" @click="emit('quote', row.message)">
                   {{ t('taskInbox.quote') }}
                 </button>
-                <button v-if="row.message.content" class="agents-button quiet" type="button" @click="openTaskCenter(row.message.content, group.id)">
+                <button class="agents-button quiet" type="button" @click="openTaskCenter(row.message.content, group.id)">
                   {{ t('taskInbox.schedule') }}
                 </button>
                 <button
-                  v-if="row.message.content"
                   type="button"
                   class="agents-button quiet"
                   :disabled="copyingId === row.message.id"
@@ -73,20 +50,100 @@
                   <v-icon :icon="copiedId === row.message.id ? mdiCheck : mdiContentCopy" size="14" aria-hidden="true" />
                   {{ t(copiedId === row.message.id ? 'agents.thread.copied' : 'agents.thread.copy') }}
                 </button>
-                <button
-                  v-if="row.retryable && row.run"
-                  type="button"
-                  class="agents-button quiet"
-                  :disabled="!row.canRetry || retryingRunIds.length > 0 || saving || scanning"
-                  data-testid="agents-message-retry"
-                  @click="emit('retryRun', group.id, row.run.id)"
-                >
-                  <v-icon :icon="mdiRefresh" size="15" aria-hidden="true" />
-                  {{ t('agents.thread.retry') }}
-                </button>
               </div>
               <p v-if="copyError?.id === row.message.id" class="message-error" role="alert">{{ copyError.text }}</p>
-            </div>
+            </template>
+
+            <!-- 助手消息：头像 + 署名行 + 正文 + 工具调用 + 执行状态 + 报告 -->
+            <template v-else>
+              <div class="message-avatar" aria-hidden="true">
+                <v-icon :icon="mdiRobotOutline" size="19" />
+              </div>
+              <div class="message-main">
+                <div class="message-meta">
+                  <strong>{{ row.message.authorName }}</strong>
+                  <span v-if="row.member?.role" class="message-role">{{ row.member.role }}</span>
+                  <span v-if="row.engineName" class="message-engine">{{ row.engineName }}</span>
+                  <time v-if="row.timestamp" :datetime="row.message.createdAt" :title="row.timestamp.full">{{ row.timestamp.short }}</time>
+                </div>
+
+                <template v-if="row.message.delivery">
+                  <div class="report-card">
+                    <div class="report-head">
+                      <span class="report-source">
+                        <button class="agents-button quiet" type="button" @click="openTaskCenter('', undefined, row.message.runId)">
+                          {{ t('taskInbox.source') }} · {{ row.message.delivery }}
+                        </button>
+                      </span>
+                      <button class="agents-button quiet" type="button" @click="emit('quote', row.message)">
+                        {{ t('taskInbox.quote') }}
+                      </button>
+                    </div>
+                    <pre class="report-content">{{ row.message.content }}</pre>
+                  </div>
+                </template>
+                <div v-else-if="row.message.content" class="agents-markdown" v-html="row.html"></div>
+                <p v-else-if="row.active" class="message-pending">{{ t('agents.thread.pending') }}</p>
+
+                <div v-if="row.run" class="message-run-meta">
+                  <span class="agents-badge" :class="runStatusClass(row.run)" data-testid="agents-message-run-status">
+                    <v-progress-circular v-if="row.active && row.run.status !== 'awaiting_approval'" indeterminate size="11" width="1.5" aria-hidden="true" />
+                    {{ t(`agents.status.${row.run.status}`) }}
+                  </span>
+                  <span v-if="row.run.model" class="message-model">{{ row.run.model }}</span>
+                </div>
+                <p v-if="row.run?.error" class="message-error" data-testid="agents-message-error">{{ row.run.error }}</p>
+
+                <!-- 真实授权请求：来自群组待审批记录，允许/拒绝只作用于当前调用 -->
+                <ExecutionRequestCard
+                  v-if="row.run?.status === 'awaiting_approval' && row.approval"
+                  :tool-name="row.approval.toolName"
+                  :member-name="row.approval.memberName"
+                  :args-text="formatArguments(row.approval.args)"
+                  :allow-testid="'agents-message-approval-allow'"
+                  :deny-testid="'agents-message-approval-deny'"
+                  @allow="emit('approval', row.approval.id, true)"
+                  @deny="emit('approval', row.approval.id, false)"
+                />
+
+                <ToolActivityDetails
+                  v-if="row.run?.tools.length"
+                  :summary="t('agents.thread.toolActivity', { count: row.run.tools.length })"
+                  :items="row.toolItems"
+                />
+
+                <div v-if="row.message.content || row.retryable" class="message-actions">
+                  <button v-if="row.message.content" class="agents-button quiet" type="button" @click="emit('quote', row.message)">
+                    {{ t('taskInbox.quote') }}
+                  </button>
+                  <button v-if="row.message.content" class="agents-button quiet" type="button" @click="openTaskCenter(row.message.content, group.id)">
+                    {{ t('taskInbox.schedule') }}
+                  </button>
+                  <button
+                    v-if="row.message.content"
+                    type="button"
+                    class="agents-button quiet"
+                    :disabled="copyingId === row.message.id"
+                    data-testid="agents-message-copy"
+                    @click="copyMessage(row.message)"
+                  >
+                    <v-icon :icon="copiedId === row.message.id ? mdiCheck : mdiContentCopy" size="14" aria-hidden="true" />
+                    {{ t(copiedId === row.message.id ? 'agents.thread.copied' : 'agents.thread.copy') }}
+                  </button>
+                  <button
+                    v-if="row.retryable && row.run"
+                    type="button"
+                    class="agents-button quiet"
+                    :disabled="!row.canRetry || retryingRunIds.length > 0 || saving || scanning"
+                    data-testid="agents-message-retry"
+                    @click="emit('retryRun', group.id, row.run.id)"
+                  >
+                    <v-icon :icon="mdiRefresh" size="15" aria-hidden="true" />
+                    {{ t('agents.thread.retry') }}
+                  </button>
+                </div>
+              </div>
+            </template>
           </article>
         </li>
       </ol>
@@ -106,11 +163,11 @@
 
 <script setup lang="ts">
 import {
-  mdiAccountOutline,
   mdiArrowDown,
   mdiCheck,
   mdiContentCopy,
   mdiForumOutline,
+  mdiMessageTextOutline,
   mdiRefresh,
   mdiRobotOutline,
 } from '@mdi/js'
@@ -118,7 +175,15 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { conversationRows, openTaskCenter, taskRevision } from '@/agent/taskInbox'
 import { personalTasks, type Run } from '@/api/personalTasks'
-import type { AgentEngineOption, AgentGroup, AgentGroupMessage } from '@/types/agents'
+import ExecutionRequestCard from '@/components/chat/ExecutionRequestCard.vue'
+import ToolActivityDetails from '@/components/chat/ToolActivityDetails.vue'
+import type {
+  AgentApproval,
+  AgentEngineOption,
+  AgentGroup,
+  AgentGroupMessage,
+  AgentRunTool,
+} from '@/types/agents'
 import { renderSafe, sharedMd } from '@/utils/markdown'
 import { engineSupportsMode, isActiveRun, runStatusClass } from './agent-ui'
 
@@ -128,10 +193,13 @@ const props = defineProps<{
   saving: boolean
   scanning: boolean
   retryingRunIds: string[]
+  /** 当前群组的待审批请求；命中运行时以内联执行请求卡呈现（画板 02）。 */
+  approvals: AgentApproval[]
 }>()
 const emit = defineEmits<{
   retryRun: [groupId: string, runId: string]
   quote: [message: AgentGroupMessage]
+  approval: [approvalId: string, allow: boolean]
 }>()
 const deliveries = ref<Run[]>([])
 watch(
@@ -172,6 +240,7 @@ const messages = computed(() => {
   const runs = new Map(props.group.runs.map(run => [run.id, run]))
   const members = new Map(props.group.members.map(member => [member.id, member]))
   const engines = new Map(props.engines.map(engine => [engine.id, engine]))
+  const approvals = new Map(props.approvals.map(approval => [approval.runId, approval]))
   const busyMembers = new Set(props.group.runs.filter(isActiveRun).map(run => run.memberId))
   return conversationRows(props.group, deliveries.value).map(message => {
     let cached = renderCache.get(message.id)
@@ -196,11 +265,35 @@ const messages = computed(() => {
       run,
       active: isActiveRun(run),
       member: message.authorId ? members.get(message.authorId) : undefined,
+      approval: run ? approvals.get(run.id) : undefined,
+      engineName: member ? (engines.get(member.engineId)?.name ?? member.engineId) : undefined,
+      toolItems: (run?.tools ?? []).map(
+        (
+          tool: AgentRunTool
+        ): { id: string; name: string; status: AgentRunTool['status']; detail?: string } => ({
+          id: tool.id,
+          name: tool.name,
+          status: tool.status,
+          detail: tool.detail,
+        })
+      ),
+      quotedReport:
+        message.role === 'user' &&
+        message.content.split('\n').some(line => line.trimStart().startsWith('>')),
       html: cached.html,
       timestamp: formatTimestamp(message.createdAt),
     }
   })
 })
+
+function formatArguments(args: unknown): string {
+  if (typeof args === 'string') return args
+  try {
+    return JSON.stringify(args, null, 2) ?? ''
+  } catch {
+    return String(args)
+  }
+}
 
 async function copyMessage(message: AgentGroupMessage): Promise<void> {
   copyingId.value = message.id
@@ -262,47 +355,71 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.report-content { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.7; margin-top: 8px; }
+.report-content { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.7; margin: 0; }
 .thread-wrapper { position: relative; display: flex; flex: 1; min-height: 0; min-width: 0; }
-.message-scroll { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; padding: 25px 26px 34px; scroll-padding: 20px; }
+.message-scroll { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; padding: 20px 30px 30px; scroll-padding: 20px; }
 .message-scroll:focus-visible { outline-offset: -3px; }
-.message-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 26px; }
-.message-row article { display: flex; align-items: flex-start; gap: 11px; }
-.message-avatar { flex-shrink: 0; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-elevated); color: var(--text-muted); }
-.from-user .message-avatar { border-color: rgb(var(--accent-rgb) / 0.25); background: rgb(var(--accent-rgb) / 0.08); color: var(--accent); }
+.message-list { max-width: 790px; margin: 0 auto; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 18px; }
+.message-row { display: flex; flex-direction: column; min-width: 0; }
+.message-row.from-user { align-items: flex-end; }
+
+/* 用户气泡（画板 02：右对齐、软底、圆角 18/18/4/18） */
+.user-bubble {
+  max-width: min(88%, 560px);
+  padding: 12px 16px;
+  border-radius: 18px 18px 4px 18px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+.user-bubble .agents-markdown { font-size: 13px; }
+.message-recipients { font-size: 10px; color: var(--text-muted); margin: 0 0 6px; overflow-wrap: anywhere; }
+.user-bubble-note { display: flex; align-items: center; gap: 5px; margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--border); color: var(--text-muted); font-size: 10px; }
+.user-bubble-note .v-icon { flex-shrink: 0; }
+.user-meta-row { display: flex; align-items: baseline; gap: 8px; margin-top: 5px; padding-right: 2px; }
+.user-meta-row strong { font-weight: 600; font-size: 11px; color: var(--text-muted); }
+.user-meta-row time { font-size: 10px; color: var(--text-subtle); }
+
+.message-row article { display: flex; align-items: flex-start; gap: 11px; min-width: 0; }
+.message-row.from-user article { flex-direction: column; align-items: flex-end; }
+.message-avatar { flex-shrink: 0; display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-elevated); color: var(--text-muted); }
 .message-main { min-width: 0; flex: 1; }
-.message-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 9px; min-height: 24px; }
+.message-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 9px; min-height: 22px; margin-bottom: 7px; }
 .message-meta strong { font-weight: 650; font-size: 12px; overflow-wrap: anywhere; color: var(--text); }
-.message-role { font-size: 11px; color: var(--text-muted); overflow-wrap: anywhere; }
+.message-role, .message-engine { font-size: 10px; color: var(--text-muted); overflow-wrap: anywhere; }
 .message-meta time { margin-left: auto; font-size: 10px; color: var(--text-subtle); white-space: nowrap; }
-.message-recipients { font-size: 10px; color: var(--text-muted); margin: 0 0 8px; overflow-wrap: anywhere; }
-.from-user .agents-markdown { padding: 11px 13px; background: rgb(var(--accent-rgb) / 0.06); border: 1px solid rgb(var(--accent-rgb) / 0.13); border-radius: 4px 12px 12px; }
 .message-run-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 10px; }
 .message-model { font-size: 10px; color: var(--text-muted); overflow-wrap: anywhere; }
 .message-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
-.message-actions .agents-button { min-height: 30px; padding: 4px 7px; font-size: 11px; }
-.message-tools { margin-top: 10px; color: var(--text-muted); font-size: 11px; }
-.message-tools summary { cursor: pointer; }
-.message-tools ul { list-style: none; margin: 8px 0 0; padding: 0; }
-.message-tools li { padding: 8px 0; border-top: 1px solid var(--border); }
-.message-tools li > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
-.message-tools strong { color: var(--text); font-weight: 550; }
-.message-tools pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; max-height: 160px; overflow-y: auto; }
+.message-actions .agents-button { min-height: 28px; padding: 3px 7px; font-size: 11px; }
 .message-pending { margin: 4px 0; color: var(--text-muted); font-size: 12px; }
 .message-error { padding: 9px 11px; margin: 9px 0 0; border-left: 2px solid var(--danger); background: rgb(var(--danger-rgb) / 0.05); color: var(--danger); font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* 任务报告（画板 06 的会话内形态）：独立卡片 + 来源定位 + 追问入口 */
+.report-card {
+  margin-top: 2px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--bg-elevated);
+  min-width: 0;
+}
+.report-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
+.report-head .agents-button { min-height: 28px; padding: 3px 7px; font-size: 11px; }
+
 .thread-empty { min-height: 100%; max-width: 430px; margin: auto; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; padding: 24px 0; }
 .thread-empty-icon { display: flex; align-items: center; justify-content: center; width: 50px; height: 50px; color: var(--accent); background: rgb(var(--accent-rgb) / 0.07); border: 1px solid rgb(var(--accent-rgb) / 0.16); border-radius: 12px; margin-bottom: 17px; }
 .thread-empty h3 { margin: 0; font-weight: 600; font-size: 18px; line-height: 1.5; }
 .thread-empty p { margin: 9px 0 0; color: var(--text-muted); font-size: 13px; line-height: 1.8; }
 .latest-button { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); box-shadow: var(--shadow-md); max-width: calc(100% - 24px); border-radius: 18px; white-space: nowrap; }
+
 .agents-markdown { color: var(--text); font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; min-width: 0; }
 .agents-markdown :deep(> :first-child) { margin-top: 0; }
 .agents-markdown :deep(> :last-child) { margin-bottom: 0; }
 .agents-markdown :deep(p) { margin: 0 0 11px; }
 .agents-markdown :deep(h1), .agents-markdown :deep(h2), .agents-markdown :deep(h3), .agents-markdown :deep(h4) { line-height: 1.45; margin: 20px 0 9px; color: var(--text); font-weight: 650; }
 .agents-markdown :deep(h1) { font-size: 20px; }
-.agents-markdown :deep(h2) { font-size: 18px; }
-.agents-markdown :deep(h3) { font-size: 16px; }
+.agents-markdown :deep(h2) { font-size: 17px; }
+.agents-markdown :deep(h3) { font-size: 15px; }
 .agents-markdown :deep(h4) { font-size: 14px; }
 .agents-markdown :deep(ul), .agents-markdown :deep(ol) { padding-left: 21px; margin: 8px 0 13px; }
 .agents-markdown :deep(li + li) { margin-top: 4px; }
@@ -324,9 +441,8 @@ onUnmounted(() => {
 .agents-markdown :deep(.hljs-number), .agents-markdown :deep(.hljs-symbol) { color: var(--warning); }
 .agents-markdown :deep(.hljs-deletion) { color: var(--danger); }
 @media (max-width: 700px) {
-  .message-scroll { padding: 20px 16px 32px; }
-  .message-avatar { width: 28px; height: 28px; border-radius: 7px; }
-  .message-row article { gap: 8px; }
-  .message-list { gap: 22px; }
+  .message-scroll { padding: 16px 14px 26px; }
+  .message-list { gap: 15px; }
+  .user-bubble { max-width: 94%; }
 }
 </style>

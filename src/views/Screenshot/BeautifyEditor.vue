@@ -1,5 +1,5 @@
 <template>
-  <div class="beautify-editor">
+  <div class="beautify-editor" :class="{ 'is-annotating': annotating }">
     <div class="canvas-stage">
       <div class="stage-bar">
         <span><span class="live-dot" aria-hidden="true"></span>{{ t('screenshot.livePreview') }}</span>
@@ -48,16 +48,28 @@
           @blur="commitText"
         />
       </div>
+      <!-- 标注模式的动作条：复制 / 保存副本（输出保持原图尺寸，无背景无边框） -->
+      <div v-if="annotating" class="anno-actions">
+        <span class="anno-hint">{{ t('desktop.capture.mark.originalSize') }}</span>
+        <button type="button" class="act-btn primary" :disabled="!ready || copying" @click="copyImage">
+          <v-icon :icon="mdiContentCopy" size="16" aria-hidden="true" />
+          {{ copying ? t('screenshot.ocr.copying') : copyDone ? t('desktop.capture.mark.copyDone') : t('screenshot.copyImage') }}
+        </button>
+        <button type="button" class="act-btn" :disabled="!ready || saving" @click="save">
+          <v-icon :icon="mdiContentSaveOutline" size="16" aria-hidden="true" />
+          {{ t('desktop.capture.mark.saveCopy') }}
+        </button>
+      </div>
     </div>
-    <aside class="controls">
+    <aside v-if="!annotating" class="controls">
       <div class="controls-scroll">
         <header class="controls-header">
           <span class="controls-icon"><v-icon :icon="mdiAutoFix" size="18" aria-hidden="true" /></span>
-          <div><h3>{{ t('screenshot.beautify') }}</h3><p>{{ t('screenshot.beautifyHint') }}</p></div>
+          <div><h3>{{ t('desktop.capture.beautyPanel.title') }}</h3><p>{{ t('screenshot.beautifyHint') }}</p></div>
         </header>
         <section class="control-section">
-          <div class="section-heading"><span>{{ t('screenshot.background') }}</span></div>
-          <div class="swatches" :aria-label="t('screenshot.background')">
+          <div class="section-heading"><span>{{ t('desktop.capture.beautyPanel.canvas') }}</span></div>
+          <div class="swatches" :aria-label="t('desktop.capture.beautyPanel.canvas')">
             <button v-for="preset in presets" :key="preset.id" type="button" :aria-label="t(`screenshot.presetNames.${preset.id}`)" :aria-pressed="from === preset.from && to === preset.to" @click="from = preset.from; to = preset.to">
               <span :style="{ background: `linear-gradient(135deg, ${preset.from}, ${preset.to})` }"></span>
               <small>{{ t(`screenshot.presetNames.${preset.id}`) }}</small>
@@ -69,10 +81,10 @@
           </div>
         </section>
         <section class="control-section geometry-section">
-          <div class="section-heading"><span>{{ t('screenshot.appearance') }}</span><button type="button" class="reset-btn" @click="resetParams"><v-icon :icon="mdiRestore" size="15" aria-hidden="true" />{{ t('screenshot.resetParams') }}</button></div>
-          <label class="slider-label"><span>{{ t('screenshot.padding') }}</span><span class="value-input"><input v-model.number="padding" class="num-input" type="number" min="0" max="160" step="4" /><small>px</small></span><input v-model.number="padding" type="range" min="0" max="160" step="4" :aria-label="t('screenshot.padding')" /></label>
-          <label class="slider-label"><span>{{ t('screenshot.radius') }}</span><span class="value-input"><input v-model.number="radius" class="num-input" type="number" min="0" max="64" step="2" /><small>px</small></span><input v-model.number="radius" type="range" min="0" max="64" step="2" :aria-label="t('screenshot.radius')" /></label>
-          <label class="slider-label"><span>{{ t('screenshot.shadow') }}</span><span class="value-input"><input v-model.number="shadow" class="num-input" type="number" min="0" max="80" step="2" /><small>px</small></span><input v-model.number="shadow" type="range" min="0" max="80" step="2" :aria-label="t('screenshot.shadow')" /></label>
+          <div class="section-heading"><span>{{ t('screenshot.appearance') }}</span><button type="button" class="reset-btn" @click="resetParams"><v-icon :icon="mdiRestore" size="15" aria-hidden="true" />{{ t('desktop.capture.beautyPanel.reset') }}</button></div>
+          <label class="slider-label"><span>{{ t('desktop.capture.beautyPanel.margin') }}</span><span class="value-input"><input v-model.number="padding" class="num-input" type="number" min="0" max="160" step="4" /><small>px</small></span><input v-model.number="padding" type="range" min="0" max="160" step="4" :aria-label="t('desktop.capture.beautyPanel.margin')" /></label>
+          <label class="slider-label"><span>{{ t('desktop.capture.beautyPanel.radius') }}</span><span class="value-input"><input v-model.number="radius" class="num-input" type="number" min="0" max="64" step="2" /><small>px</small></span><input v-model.number="radius" type="range" min="0" max="64" step="2" :aria-label="t('desktop.capture.beautyPanel.radius')" /></label>
+          <label class="slider-label"><span>{{ t('desktop.capture.beautyPanel.castShadow') }}</span><span class="value-input"><input v-model.number="shadow" class="num-input" type="number" min="0" max="80" step="2" /><small>px</small></span><input v-model.number="shadow" type="range" min="0" max="80" step="2" :aria-label="t('desktop.capture.beautyPanel.castShadow')" /></label>
         </section>
         <v-alert v-if="error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
       </div>
@@ -81,7 +93,7 @@
           <strong>{{ t('screenshot.exportSize', { w: exportWidth, h: exportHeight }) }}</strong>
           <span>{{ t('screenshot.saveAsCopy') }}</span>
         </div>
-        <v-btn color="primary" rounded="lg" :prepend-icon="mdiContentSaveOutline" :loading="saving" :disabled="!ready" @click="save">{{ t('screenshot.saveStyled') }}</v-btn>
+        <v-btn color="primary" rounded="lg" :prepend-icon="mdiContentSaveOutline" :loading="saving" :disabled="!ready" @click="save">{{ t('desktop.capture.beautyPanel.exportImage') }}</v-btn>
       </div>
     </aside>
   </div>
@@ -91,6 +103,7 @@
 import {
   mdiArrowTopRight,
   mdiAutoFix,
+  mdiContentCopy,
   mdiContentSaveOutline,
   mdiCursorDefaultOutline,
   mdiEraser,
@@ -103,10 +116,16 @@ import {
 } from '@mdi/js'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { readImageDataUrl, saveStyledScreenshot } from '@/api/screenshot'
+import { copyScreenshotFile, readImageDataUrl, saveStyledScreenshot } from '@/api/screenshot'
 
-const props = defineProps<{ path: string }>()
-const emit = defineEmits<{ saved: [path: string] }>()
+/**
+ * mode：'annotate' 只画标注——输出保持原图尺寸与像素，没有留白、圆角、投影和背景；
+ * 'beautify' 在同一份标注之上叠加画框。两种模式共用同一实例，切换不丢标注。
+ */
+const props = withDefaults(defineProps<{ path: string; mode?: 'annotate' | 'beautify' }>(), {
+  mode: 'beautify',
+})
+const emit = defineEmits<{ saved: [path: string]; notice: [message: string] }>()
 const { t } = useI18n()
 
 // ---------- 背景美化参数 ----------
@@ -121,6 +140,11 @@ const to = ref(presets[0].to)
 const padding = ref(64)
 const radius = ref(16)
 const shadow = ref(32)
+/** 标注模式不留白：坐标换算与绘制统一读 pad，原参数原样留给美化模式 */
+const annotating = computed(() => props.mode === 'annotate')
+const pad = computed(() => (annotating.value ? 0 : padding.value))
+const copying = ref(false)
+const copyDone = ref(false)
 const canvas = ref<HTMLCanvasElement | null>(null)
 const viewport = ref<HTMLElement | null>(null)
 const ready = ref(false)
@@ -280,6 +304,7 @@ function clearAnnos() {
 function setTool(id: Tool) {
   if (editing.value) commitText()
   tool.value = id
+  requestDraw()
 }
 
 function deleteSelected() {
@@ -301,8 +326,8 @@ function requestDraw() {
 function toImagePt(e: PointerEvent): Pt {
   const cv = canvas.value as HTMLCanvasElement
   const rect = cv.getBoundingClientRect()
-  const x = ((e.clientX - rect.left) / rect.width) * (cv.width / drawScale) - padding.value
-  const y = ((e.clientY - rect.top) / rect.height) * (cv.height / drawScale) - padding.value
+  const x = ((e.clientX - rect.left) / rect.width) * (cv.width / drawScale) - pad.value
+  const y = ((e.clientY - rect.top) / rect.height) * (cv.height / drawScale) - pad.value
   return { x: Math.min(Math.max(0, x), imageW - 1), y: Math.min(Math.max(0, y), imageH - 1) }
 }
 
@@ -445,11 +470,11 @@ function syncEditorPos() {
   const k = rect.width / cv.width
   const fontSize = Math.max(11, Math.round(a.size * drawScale * k))
   editPos.value = {
-    left: rect.left - vpRect.left + (padding.value + a.x) * drawScale * k,
+    left: rect.left - vpRect.left + (pad.value + a.x) * drawScale * k,
     top:
       rect.top -
       vpRect.top +
-      (padding.value + a.y) * drawScale * (rect.height / cv.height) -
+      (pad.value + a.y) * drawScale * (rect.height / cv.height) -
       fontSize -
       6,
     fontSize,
@@ -631,8 +656,8 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 // ---------- 渲染 ----------
-function renderAnnotations(ctx: CanvasRenderingContext2D) {
-  const list = gesture && gesture.kind === 'draw' ? [...annos.value, gesture.anno] : annos.value
+function renderAnnotations(ctx: CanvasRenderingContext2D, preview: boolean) {
+  const list = preview && gesture?.kind === 'draw' ? [...annos.value, gesture.anno] : annos.value
   for (const a of list) {
     ctx.save()
     ctx.lineCap = 'round'
@@ -693,6 +718,7 @@ function renderAnnotations(ctx: CanvasRenderingContext2D) {
     ctx.restore()
   }
   if (
+    preview &&
     selectedId.value !== null &&
     tool.value === 'select' &&
     !(editing.value && editId.value === selectedId.value)
@@ -710,48 +736,99 @@ function renderAnnotations(ctx: CanvasRenderingContext2D) {
   }
 }
 
-function draw() {
-  const target = canvas.value
+function draw(target = canvas.value) {
+  const preview = target === canvas.value
   if (!target || !image) return
   const ctx = target.getContext('2d')
   if (!ctx) return
   const w = image.naturalWidth
   const h = image.naturalHeight
+  const p = pad.value
   // 限制画布尺寸和内存；一般截图按原始像素导出。
-  const scale = Math.min(1, 6000 / Math.max(w + padding.value * 2, h + padding.value * 2))
-  drawScale = scale
-  imageW = w
-  imageH = h
-  target.width = Math.round((w + padding.value * 2) * scale)
-  target.height = Math.round((h + padding.value * 2) * scale)
-  exportWidth.value = target.width
-  exportHeight.value = target.height
+  const scale = Math.min(1, 6000 / Math.max(w + p * 2, h + p * 2))
+  target.width = Math.round((w + p * 2) * scale)
+  target.height = Math.round((h + p * 2) * scale)
+  if (preview) {
+    drawScale = scale
+    imageW = w
+    imageH = h
+    exportWidth.value = target.width
+    exportHeight.value = target.height
+  }
   ctx.scale(scale, scale)
-  const gradient = ctx.createLinearGradient(0, 0, w + padding.value * 2, h + padding.value * 2)
-  gradient.addColorStop(0, from.value)
-  gradient.addColorStop(1, to.value)
-  ctx.fillStyle = gradient
-  ctx.fillRect(0, 0, target.width / scale, target.height / scale)
-  const r = Math.min(radius.value, w / 2, h / 2)
+  const r = annotating.value ? 0 : Math.min(radius.value, w / 2, h / 2)
+  // 标注模式不铺背景、不描画框：画布即原图像素，只叠加标注。
+  if (!annotating.value) {
+    const gradient = ctx.createLinearGradient(0, 0, w + p * 2, h + p * 2)
+    gradient.addColorStop(0, from.value)
+    gradient.addColorStop(1, to.value)
+    ctx.fillStyle = gradient
+    ctx.fillRect(0, 0, target.width / scale, target.height / scale)
+    ctx.save()
+    ctx.beginPath()
+    ctx.roundRect(p, p, w, h, r)
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.35)'
+    ctx.shadowBlur = shadow.value
+    ctx.shadowOffsetY = shadow.value / 3
+    ctx.fillStyle = '#fff'
+    ctx.fill()
+    ctx.restore()
+  }
   ctx.save()
   ctx.beginPath()
-  ctx.roundRect(padding.value, padding.value, w, h, r)
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.35)'
-  ctx.shadowBlur = shadow.value
-  ctx.shadowOffsetY = shadow.value / 3
-  ctx.fillStyle = '#fff'
-  ctx.fill()
-  ctx.restore()
-  ctx.save()
-  ctx.beginPath()
-  ctx.roundRect(padding.value, padding.value, w, h, r)
+  ctx.roundRect(p, p, w, h, r)
   ctx.clip()
-  ctx.drawImage(image, padding.value, padding.value, w, h)
-  ctx.translate(padding.value, padding.value)
-  renderAnnotations(ctx)
+  ctx.drawImage(image, p, p, w, h)
+  ctx.translate(p, p)
+  renderAnnotations(ctx, preview)
   ctx.restore()
-  if (editing.value) syncEditorPos()
-  ready.value = true
+  if (preview) {
+    if (editing.value) syncEditorPos()
+    ready.value = true
+  }
+  return target
+}
+
+function exportCanvas() {
+  if (editing.value) commitText()
+  const result = draw(document.createElement('canvas'))
+  if (!result) throw new Error(t('screenshot.canvasUnavailable'))
+  return result
+}
+
+// ---------- 复制（标注模式） ----------
+/** 优先用网页剪贴板接口直接写入 PNG（不落盘）；接口缺失或被拒绝时返回 false。 */
+async function copyWithClipboardApi(target: HTMLCanvasElement): Promise<boolean> {
+  const clipboard = navigator.clipboard
+  if (!clipboard || typeof ClipboardItem === 'undefined' || !target.toBlob) return false
+  const blob = await new Promise<Blob | null>(resolve => target.toBlob(resolve, 'image/png'))
+  if (!blob) return false
+  await clipboard.write([new ClipboardItem({ 'image/png': blob })])
+  return true
+}
+
+/** 把标注后的图片复制到剪贴板；网页接口不可用时退回「保存副本再按文件复制」并如实提示。 */
+async function copyImage() {
+  if (!canvas.value || !ready.value || copying.value) return
+  copying.value = true
+  error.value = ''
+  try {
+    const target = exportCanvas()
+    const direct = await copyWithClipboardApi(target).catch(() => false)
+    if (!direct) {
+      const savedPath = await saveStyledScreenshot(target.toDataURL('image/png'))
+      await copyScreenshotFile(savedPath)
+      emit('notice', t('desktop.capture.mark.copyViaCopy'))
+    }
+    copyDone.value = true
+    window.setTimeout(() => {
+      copyDone.value = false
+    }, 2200)
+  } catch (err) {
+    error.value = t('desktop.capture.mark.copyFailed', { message: String(err) })
+  } finally {
+    copying.value = false
+  }
 }
 
 // ---------- 草稿 ----------
@@ -850,19 +927,20 @@ function applyDraft(path: string) {
   annos.value = sanitizeAnnos(saved.annos)
 }
 
+function draftSnapshot() {
+  return JSON.stringify({
+    from: from.value,
+    to: to.value,
+    padding: padding.value,
+    radius: radius.value,
+    shadow: shadow.value,
+    annos: annos.value,
+  })
+}
+
 function writeDraft(path: string) {
   try {
-    sessionStorage.setItem(
-      draftKey(path),
-      JSON.stringify({
-        from: from.value,
-        to: to.value,
-        padding: padding.value,
-        radius: radius.value,
-        shadow: shadow.value,
-        annos: annos.value,
-      })
-    )
+    sessionStorage.setItem(draftKey(path), draftSnapshot())
   } catch {
     // 草稿写入失败可忽略（不影响编辑与导出）
   }
@@ -884,6 +962,7 @@ function flushDraft() {
 // ---------- 加载与保存 ----------
 async function load() {
   const version = ++loadVersion
+  saving.value = false
   ready.value = false
   image = null
   error.value = ''
@@ -905,32 +984,47 @@ async function load() {
     image = next
     draw()
   } catch (err) {
+    if (version !== loadVersion) return
     error.value = t('screenshot.loadFailed', { message: String(err) })
   }
 }
 
 async function save() {
   if (!canvas.value || !ready.value || saving.value) return
-  if (editing.value) commitText()
+  const version = loadVersion
+  const path = props.path
+  const mode = props.mode
   saving.value = true
   error.value = ''
   try {
-    const savedPath = await saveStyledScreenshot(canvas.value.toDataURL('image/png'))
+    const data = exportCanvas().toDataURL('image/png')
+    const snapshot = draftSnapshot()
+    const savedPath = await saveStyledScreenshot(data)
+    // The native saved event refreshes the gallery even if this editor has moved on.
+    if (version !== loadVersion || path !== props.path || mode !== props.mode) return
+    if (editing.value || gesture || snapshot !== draftSnapshot()) return
     cancelDraft()
     try {
-      sessionStorage.removeItem(draftKey(props.path))
+      sessionStorage.removeItem(draftKey(path))
     } catch {
       // 草稿清理失败可忽略
     }
     emit('saved', savedPath)
   } catch (err) {
-    error.value = t('screenshot.captureFailed', { message: String(err) })
+    if (version === loadVersion) {
+      error.value = t('screenshot.captureFailed', { message: String(err) })
+    }
   } finally {
-    saving.value = false
+    if (version === loadVersion) saving.value = false
   }
 }
 
 watch(() => props.path, load)
+// 预览 / 标注 / 美化之间切换只改绘制方式：标注留在内存里，同一实例不重建。
+watch(
+  () => props.mode,
+  () => requestDraw()
+)
 watch(
   [from, to, padding, radius, shadow, annos],
   () => {
@@ -960,6 +1054,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  loadVersion++
   if (rafId) cancelAnimationFrame(rafId)
   resizeObserver?.disconnect()
   window.removeEventListener('keydown', onKeydown)
@@ -968,14 +1063,14 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.beautify-editor { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 328px; overflow: hidden; }
-.canvas-stage { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto auto minmax(0, 1fr); padding: 14px; border-right: 1px solid var(--border); background:
-    radial-gradient(circle at 50% 36%, rgb(var(--accent-rgb) / 0.09), transparent 32rem),
-    var(--surface-canvas); }
+.beautify-editor { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 316px; overflow: hidden; }
+.beautify-editor.is-annotating { grid-template-columns: minmax(0, 1fr); }
+.canvas-stage { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto auto minmax(0, 1fr); padding: 14px; border-right: 1px solid var(--border); background: var(--bg-elevated); }
+.is-annotating .canvas-stage { grid-template-rows: auto auto minmax(0, 1fr) auto; border-right: 0; }
 .stage-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 2px 4px 10px; color: var(--text-muted); font: 10px var(--jedi-font-mono); }
 .stage-bar > span:first-child { display: flex; align-items: center; gap: 7px; }
 .live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 4px rgb(var(--success-rgb) / 0.12); }
-.anno-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin-bottom: 12px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface-canvas); }
+.anno-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin-bottom: 12px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 11px; background: var(--bg); }
 .anno-group { display: flex; align-items: center; gap: 3px; }
 .tool-btn { display: grid; width: 30px; height: 30px; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text-muted); cursor: pointer; transition: border-color var(--motion-fast), background var(--motion-fast), color var(--motion-fast); }
 .tool-btn:hover:not(:disabled) { background: rgb(var(--text-rgb) / 0.06); color: var(--text); }
@@ -990,12 +1085,22 @@ onUnmounted(() => {
 .color-dot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .width-ctrl { display: flex; align-items: center; gap: 7px; color: var(--text-muted); font-size: 10px; }
 .width-ctrl input { width: 78px; margin: 0; accent-color: var(--accent); cursor: pointer; }
-.canvas-viewport { position: relative; min-width: 0; min-height: 0; display: grid; place-items: center; overflow: auto; padding: clamp(18px, 3vw, 38px); border: 1px solid rgb(var(--text-rgb) / 0.07); border-radius: 13px; background-image: radial-gradient(rgb(var(--text-rgb) / 0.075) 0.7px, transparent 0.7px); background-size: 12px 12px; }
+.canvas-viewport { position: relative; min-width: 0; min-height: 0; display: grid; place-items: center; overflow: auto; padding: clamp(18px, 3vw, 38px); border: 1px solid rgb(var(--text-rgb) / 0.07); border-radius: 16px; background: var(--bg); }
 canvas { max-width: 100%; max-height: 64vh; object-fit: contain; box-shadow: 0 24px 70px rgb(var(--ink-rgb) / 0.24); touch-action: none; }
+/* 标注模式下画面就是成品：不加投影画框，避免把展示效果误当成输出 */
+.is-annotating canvas { box-shadow: none; }
 .cursor-text { cursor: text; }
 .cursor-crosshair { cursor: crosshair; }
 .anno-editor { position: absolute; z-index: 6; min-width: 150px; padding: 3px 8px; border: 1.5px solid var(--accent); border-radius: 7px; background: rgb(var(--bg-rgb) / 0.93); font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; font-weight: 600; line-height: 1.25; box-shadow: 0 8px 26px rgb(var(--ink-rgb) / 0.3); }
 .anno-editor:focus-visible { outline: none; }
+.anno-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin-top: 12px; }
+.anno-hint { flex: 1; min-width: 0; color: var(--text-muted); font-size: 11px; }
+.act-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 36px; padding: 0 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--text); font: 500 13px/1.4 var(--jedi-font-ui); cursor: pointer; white-space: nowrap; transition: background-color var(--motion-fast), color var(--motion-fast), filter var(--motion-fast); }
+.act-btn:hover:not(:disabled) { background: rgb(var(--accent-rgb) / 0.1); color: var(--accent); }
+.act-btn.primary { border-color: transparent; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.act-btn.primary:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); filter: brightness(0.91); }
+.act-btn:disabled { opacity: 0.45; cursor: default; }
+.act-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .controls { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
 .controls-scroll { min-height: 0; flex: 1; overflow: auto; padding: 22px; }
 .controls-header { display: flex; align-items: flex-start; gap: 12px; padding-bottom: 20px; }

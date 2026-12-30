@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
+import type { DesktopPrompt } from '@/agent/desktopAsk'
 import type { AgentErrorKind } from '@/agent/hub/agentError'
 import { AgentRunError, agentError } from '@/agent/hub/agentError'
 import { driverFor } from '@/agent/hub/registry'
@@ -20,6 +21,7 @@ import { loadSkill } from '@/skills/loader'
 import { skillRegistry } from '@/skills/registry'
 import { useAgentStore } from './agent'
 import { useAgentHubStore } from './agentHub'
+import { useAssistantPrefsStore } from './assistantPrefs'
 import { useModelsDevStore } from './modelsDev'
 import { useProviderConfigStore } from './providerConfig'
 import { useToolsStore } from './tools'
@@ -111,6 +113,7 @@ export interface MessageMetadata {
   usage?: unknown
   run?: AgentRunMetadata
   /** 用户消息携带的图片附件（截图落盘路径），重启后从 metadata 恢复 */
+  workspace?: string
   attachments?: string[]
 }
 
@@ -186,7 +189,40 @@ export const useAiChatStore = defineStore('aiChat', () => {
   // State
   const sessions = ref<Session[]>([])
   const currentSessionId = ref<string | null>(null)
+  const drafts = ref(new Map<string | null, string>())
+  const heldPrompts = ref(new Map<string | null, DesktopPrompt>())
+  const queuedPrompts = ref(new Map<string | null, DesktopPrompt[]>())
+  const composeNotices = ref(new Map<string | null, string>())
+
+  function holdPrompt(owner: string | null, prompt: DesktopPrompt, notice: string): boolean {
+    if (heldPrompts.value.has(owner)) {
+      const waiting = queuedPrompts.value.get(owner) ?? []
+      queuedPrompts.value.set(owner, [...waiting, prompt])
+      return false
+    }
+    heldPrompts.value.set(owner, prompt)
+    composeNotices.value.set(owner, notice)
+    return true
+  }
+
+  function advancePrompt(owner: string | null, notice: string) {
+    const queue = queuedPrompts.value.get(owner)
+    const next = queue?.shift()
+    if (!queue?.length) queuedPrompts.value.delete(owner)
+    if (next) {
+      heldPrompts.value.set(owner, next)
+      composeNotices.value.set(owner, notice)
+    } else {
+      heldPrompts.value.delete(owner)
+      composeNotices.value.delete(owner)
+    }
+  }
   const isLoading = ref(false)
+  const activeSessionId = ref<string | null>(null)
+  const deletingSessions = ref(new Set<string>())
+  const runningHere = computed(
+    () => isLoading.value && activeSessionId.value === currentSessionId.value
+  )
   const error = ref<string | null>(null)
   const streamingContent = ref<string>('')
 
@@ -196,12 +232,18 @@ export const useAiChatStore = defineStore('aiChat', () => {
   // In-flight run's driver handle: enables mid-run steering for engines that
   // support it (pi steer command / claude-code user message on stdin).
   const activeDriverHandle = ref<DriverHandle | null>(null)
-  const canSteer = computed(() => !!activeDriverHandle.value?.capabilities.steering)
+  const canSteer = computed(
+    () =>
+      runningHere.value &&
+      !activeRunAbort.value?.signal.aborted &&
+      !!activeDriverHandle.value?.capabilities.steering &&
+      !!activeDriverHandle.value.steer
+  )
 
   /** 插话：注入一条 steering 消息到正在运行的引擎（不产生新气泡）。 */
   async function steerActiveEngine(text: string): Promise<void> {
     const clean = text.trim()
-    if (!clean || !activeDriverHandle.value?.steer) return
+    if (!clean || !canSteer.value || !activeDriverHandle.value?.steer) return
     try {
       await activeDriverHandle.value.steer(clean)
     } catch (e) {
@@ -219,40 +261,47 @@ export const useAiChatStore = defineStore('aiChat', () => {
   // the second request overwrite the first resolver and hang the whole run.
   // The chat view renders a card bound to the queue head and calls
   // resolveConfirmation() when the user clicks approve/deny.
-  const pendingConfirmation = ref<{
+  type ToolRequest = {
     toolId: string
     toolName: string
     risk: 'read' | 'write' | 'system'
     args: unknown
-  } | null>(null)
+  }
+  type SessionRequest = ToolRequest & { sessionId: string; engineName: string; requestId: number }
+  let nextRequestId = 0
+  const pendingConfirmation = ref<SessionRequest | null>(null)
   const confirmationQueue: {
-    req: { toolId: string; toolName: string; risk: 'read' | 'write' | 'system'; args: unknown }
+    req: SessionRequest
     resolve: (approved: boolean) => void
   }[] = []
 
-  function requestConfirmation(req: {
-    toolId: string
-    toolName: string
-    risk: 'read' | 'write' | 'system'
-    args: unknown
-  }): Promise<boolean> {
+  function requestConfirmation(
+    input: Omit<SessionRequest, 'requestId'>,
+    signal: AbortSignal
+  ): Promise<boolean> {
+    if (signal.aborted || activeRunAbort.value?.signal !== signal) return Promise.resolve(false)
     // "始终允许"白名单命中的工具直接放行，不再弹卡。
-    if (useToolsStore().isAlwaysAllowed(req.toolId)) return Promise.resolve(true)
+    if (useToolsStore().isAlwaysAllowed(input.toolId)) return Promise.resolve(true)
+    const req = { ...input, requestId: ++nextRequestId }
     return new Promise<boolean>(resolve => {
       confirmationQueue.push({ req, resolve })
       if (!pendingConfirmation.value) pendingConfirmation.value = req
     })
   }
 
-  function resolveConfirmation(approved: boolean, alwaysAllow = false): void {
-    const head = confirmationQueue.shift()
-    if (head) {
-      if (approved && alwaysAllow) {
-        useToolsStore().setAlwaysAllowed(head.req.toolId, true)
-      }
-      head.resolve(approved)
-    }
+  function resolveConfirmation(approved: boolean, requestId: number): void {
+    const head = confirmationQueue[0]
+    if (!head || head.req.requestId !== requestId || head.req.sessionId !== currentSessionId.value)
+      return
+    confirmationQueue.shift()
+    head.resolve(approved)
     pendingConfirmation.value = confirmationQueue[0]?.req ?? null
+  }
+
+  function denyPendingConfirmations(): void {
+    const pending = confirmationQueue.splice(0)
+    pendingConfirmation.value = null
+    for (const item of pending) item.resolve(false)
   }
 
   // Stores
@@ -261,16 +310,27 @@ export const useAiChatStore = defineStore('aiChat', () => {
   const agentStore = useAgentStore()
 
   // 输入区待发送的图片附件（截图落盘路径），发送时并入用户消息
-  const pendingAttachments = ref<string[]>([])
+  const attachmentsBySession = ref(new Map<string | null, string[]>())
+  // 汇总仅用于检查未发送附件，展示和提交必须使用当前会话的列表。
+  const pendingAttachments = computed(() => [...attachmentsBySession.value.values()].flat())
+  const draftAttachments = computed(
+    () => attachmentsBySession.value.get(currentSessionId.value) ?? []
+  )
 
   function addPendingAttachment(path: string): void {
-    if (!pendingAttachments.value.includes(path)) {
-      pendingAttachments.value.push(path)
+    if (!draftAttachments.value.includes(path)) {
+      attachmentsBySession.value.set(currentSessionId.value, [...draftAttachments.value, path])
     }
   }
 
+  function removeAttachments(owner: string | null, paths: string[]): void {
+    const remaining = attachmentsBySession.value.get(owner)?.filter(path => !paths.includes(path))
+    if (remaining?.length) attachmentsBySession.value.set(owner, remaining)
+    else attachmentsBySession.value.delete(owner)
+  }
+
   function removePendingAttachment(path: string): void {
-    pendingAttachments.value = pendingAttachments.value.filter(p => p !== path)
+    removeAttachments(currentSessionId.value, [path])
   }
 
   /** 把带附件的用户消息还原为多模态分段；附件读取失败时跳过并告警。 */
@@ -324,12 +384,17 @@ export const useAiChatStore = defineStore('aiChat', () => {
   }
 
   // Actions
+  let sessionsRevision = 0
   async function loadSessions() {
+    if (isLoading.value) return
+    const revision = ++sessionsRevision
     try {
       const raw = await invoke<any[]>('list_sessions')
+      if (revision !== sessionsRevision) return
       sessions.value = raw.map(normalizeSession)
       error.value = null
     } catch (e) {
+      if (revision !== sessionsRevision) return
       error.value = `加载会话失败: ${e}`
       console.error('Failed to load sessions:', e)
     }
@@ -338,14 +403,30 @@ export const useAiChatStore = defineStore('aiChat', () => {
   async function createSession(
     title: string = '新对话',
     provider: string = 'openai',
-    model: string = 'gpt-4o-mini'
+    model: string = 'gpt-4o-mini',
+    selectedAtStart = currentSessionId.value
   ) {
     try {
       const session = await invoke('create_session', {
         request: { title, provider, model },
       })
+      sessionsRevision++
       sessions.value.unshift(session as Session)
-      currentSessionId.value = (session as Session).id
+      // 首次建会话后，空白输入区中等待确认的请求也需要一个可返回的入口。
+      if (selectedAtStart === null && heldPrompts.value.has(null)) {
+        const id = (session as Session).id
+        const held = heldPrompts.value.get(null)
+        const queued = queuedPrompts.value.get(null)
+        const notice = composeNotices.value.get(null)
+        if (held) heldPrompts.value.set(id, held)
+        if (queued) queuedPrompts.value.set(id, queued)
+        if (notice) composeNotices.value.set(id, notice)
+        heldPrompts.value.delete(null)
+        queuedPrompts.value.delete(null)
+        composeNotices.value.delete(null)
+      }
+      if (currentSessionId.value === selectedAtStart)
+        currentSessionId.value = (session as Session).id
       error.value = null
       return session as Session
     } catch (e) {
@@ -380,8 +461,16 @@ export const useAiChatStore = defineStore('aiChat', () => {
   }
 
   async function deleteSession(sessionId: string) {
+    if (sessionId === activeSessionId.value || deletingSessions.value.has(sessionId)) return
+    deletingSessions.value.add(sessionId)
     try {
-      await invoke('delete_session', { session_id: sessionId })
+      await invoke('delete_session', { sessionId })
+      drafts.value.delete(sessionId)
+      attachmentsBySession.value.delete(sessionId)
+      heldPrompts.value.delete(sessionId)
+      queuedPrompts.value.delete(sessionId)
+      composeNotices.value.delete(sessionId)
+      sessionsRevision++
       sessions.value = sessions.value.filter(s => s.id !== sessionId)
       if (currentSessionId.value === sessionId) {
         currentSessionId.value = sessions.value[0]?.id || null
@@ -391,10 +480,27 @@ export const useAiChatStore = defineStore('aiChat', () => {
       error.value = `删除会话失败: ${e}`
       console.error('Failed to delete session:', e)
       throw e
+    } finally {
+      deletingSessions.value.delete(sessionId)
     }
   }
 
-  async function sendMessage(content: string): Promise<void> {
+  async function sendMessage(
+    content: string,
+    workspace?: string,
+    fresh?: { imagePath?: string },
+    onDestination?: (sessionId: string) => void
+  ): Promise<void> {
+    if (isLoading.value) throw new Error('A conversation is already running')
+    const selectedAtStart = currentSessionId.value
+    const original = fresh ? null : currentSession.value
+    if (original && deletingSessions.value.has(original.id))
+      throw new Error('Session deletion in progress')
+    const attachments = fresh
+      ? fresh.imagePath
+        ? [fresh.imagePath]
+        : []
+      : [...draftAttachments.value]
     const provider = modelsDevStore.selectedProviderId || 'openai'
     const model = modelsDevStore.selectedModelId || 'gpt-4o-mini'
     const runStartedAt = Date.now()
@@ -411,6 +517,7 @@ export const useAiChatStore = defineStore('aiChat', () => {
         `所选 Agent ${agentHub.selectedEngineId} 已不可用（安装消失或宿主下线），本轮未发送。请重新选择 Agent；改选只影响下一轮。`
       )
     }
+    const engineName = engine.tier === 'builtin' ? 'Jedi' : engine.name
     const engineDriver = engine.tier === 'builtin' ? null : driverFor(engine)
     if (engine.tier !== 'builtin' && !engineDriver) {
       throw new Error(`${engine.name} 暂未适配，无法在 Jedi 中调用。请选择其他 Agent。`)
@@ -435,6 +542,8 @@ export const useAiChatStore = defineStore('aiChat', () => {
 
     // 占住运行槽再进入首个 await：发送中的重复回车走 steering 分支，不再与
     // store 抢建会话；此后的失败统一由 try/finally 复位。
+    sessionsRevision++
+    activeSessionId.value = original?.id ?? null
     isLoading.value = true
     streamingContent.value = ''
     error.value = null
@@ -444,32 +553,40 @@ export const useAiChatStore = defineStore('aiChat', () => {
     // /技能名 强制加载：命中已启用技能时正文注入本轮上下文
     const slashSkill = await resolveSlashSkill(content)
 
-    // Create session if needed
-    if (!currentSession.value) {
+    // Resolve the destination once. Switching tabs during skill lookup must never redirect a turn.
+    let session = original
+    if (!session) {
       try {
-        await createSession('新对话', provider, model)
+        const created = await createSession('新对话', provider, model, selectedAtStart)
+        session = sessions.value.find(item => item.id === created.id) ?? null
+        if (!session) throw new Error('Conversation no longer available')
+        activeSessionId.value = session.id
+        onDestination?.(session.id)
       } catch (e) {
-        // 会话创建失败时本轮尚未产生任何气泡，复位运行槽后把错误交给视图。
         isLoading.value = false
+        activeSessionId.value = null
         activeRunAbort.value = null
         throw e
       }
     }
-
-    const session = currentSession.value!
+    const cwd =
+      session.messages.find(message => message.metadata?.workspace)?.metadata?.workspace ??
+      workspace
+    const prefs = useAssistantPrefsStore()
+    const replyStyle = prefs.enabled ? prefs.memo.trim() : ''
     // Only auto-name a session whose title is still the placeholder.
     const shouldAutoTitle = DEFAULT_TITLES.has(session.title)
     const userMessage: ChatMessage = {
       role: 'user',
       content,
       timestamp: Date.now(),
-      metadata: pendingAttachments.value.length
-        ? { attachments: [...pendingAttachments.value] }
-        : undefined,
+      metadata:
+        attachments.length || workspace
+          ? { ...(workspace ? { workspace } : {}), ...(attachments.length ? { attachments } : {}) }
+          : undefined,
     }
-    // 附件随本轮消息带走；失败时不回填，避免重复发送
-    const attachments = [...pendingAttachments.value]
-    pendingAttachments.value = []
+    // Desktop handoffs own only the explicitly selected image. Preserve any other draft.
+    if (!fresh) removeAttachments(selectedAtStart, attachments)
     const assistantDraft: ChatMessage = {
       role: 'assistant',
       content: '',
@@ -549,7 +666,7 @@ export const useAiChatStore = defineStore('aiChat', () => {
           session_id: session.id,
           role: 'user',
           content,
-          metadata: attachments.length ? JSON.stringify({ attachments }) : undefined,
+          metadata: userMessage.metadata ? JSON.stringify(userMessage.metadata) : undefined,
         },
       })
 
@@ -650,6 +767,8 @@ export const useAiChatStore = defineStore('aiChat', () => {
         }
       }
       // 斜杠技能正文注入本轮上下文头部
+      if (replyStyle && !engineDriver)
+        aiMessages.unshift({ role: 'system', content: 'Reply style preference: ' + replyStyle })
       if (slashSkill) aiMessages.unshift(slashSkill.turn)
 
       let planCompleted = false
@@ -686,10 +805,15 @@ export const useAiChatStore = defineStore('aiChat', () => {
         messages: aiMessages,
         sessionId: session.id,
         stepLimit,
-        confirmTool: requestConfirmation,
+        confirmTool: (req: ToolRequest) =>
+          requestConfirmation(
+            { ...req, engineName, sessionId: session.id },
+            abortController.signal
+          ),
         signal: abortController.signal,
         // External drivers resolve their spawn target from the engine.
         engine,
+        ...(engineDriver && cwd ? { cwd } : {}),
         nativeSessionId: lastNativeSessionId,
       }
       // Route through the driver registry (agent hub): the builtin driver
@@ -1114,18 +1238,21 @@ export const useAiChatStore = defineStore('aiChat', () => {
       throw e
     } finally {
       isLoading.value = false
+      activeSessionId.value = null
       streamingContent.value = ''
       activeRunAbort.value = null
       activeDriverHandle.value = null
       // If the run ended (error/abort) while confirmations were still pending,
       // resolve every queued one as denied so no promise is left dangling.
-      while (confirmationQueue.length) resolveConfirmation(false)
+      denyPendingConfirmations()
     }
   }
 
   /** Abort the in-flight generation run, keeping partial output. */
   function stopGeneration() {
     activeRunAbort.value?.abort()
+    // 驱动可能正等待确认结果，不能等到驱动退出才释放队列。
+    denyPendingConfirmations()
   }
 
   // Toggle MCP server
@@ -1182,8 +1309,18 @@ export const useAiChatStore = defineStore('aiChat', () => {
 
   return {
     // State
+    drafts,
+    heldPrompts,
+    queuedPrompts,
+    holdPrompt,
+    advancePrompt,
+    composeNotices,
+    draftAttachments,
     sessions,
     currentSessionId,
+    activeSessionId,
+    runningHere,
+    deletingSessions,
     isLoading,
     error,
     streamingContent,

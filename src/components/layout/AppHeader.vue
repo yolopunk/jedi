@@ -6,12 +6,36 @@
     @mousedown="onDragMouseDown"
     @dblclick="onDragDoubleClick"
   >
-    <div class="header-left" :class="{ 'header-left--mac': isMac() }" />
+    <div class="header-left" :class="{ 'header-left--mac': isMac() }">
+      <!-- rail 收起（或小窗抽屉关闭）时在标题栏提供展开入口 -->
+      <button
+        v-if="sidebarHidden"
+        type="button"
+        class="header-action-btn expand-btn"
+        :aria-label="$t('desktop.shell.header.expandNav')"
+        :title="$t('desktop.shell.header.expandNav')"
+        @click="$emit('toggle-sidebar')"
+      >
+        <v-icon :icon="mdiPageLayoutSidebarLeft" size="16" />
+      </button>
+    </div>
 
     <div class="header-center" />
 
     <div class="header-right">
       <div class="global-actions">
+        <!-- 全局快速问答（Main 稿顶栏）：带入空上下文打开问答卡，内容由用户在卡片里选择是否附加 -->
+        <button
+          type="button"
+          class="quick-ask-btn"
+          :title="$t('desktop.home.ask.quickHint')"
+          :aria-label="$t('desktop.home.ask.quickHint')"
+          @click="openQuickAsk"
+        >
+          <v-icon :icon="mdiCropFree" size="14" />
+          <span class="quick-ask-label">{{ $t('desktop.home.ask.quickLabel') }}</span>
+        </button>
+
         <v-btn
           :icon="!(hasUpdate || isInstalling || installError)"
           size="x-small"
@@ -56,47 +80,13 @@
           </v-tooltip>
         </v-btn>
 
-        <v-btn
-          icon
-          size="x-small"
-          variant="text"
-          class="header-action-btn"
-          :aria-label="$t('help.title')"
-          @click="$emit('show-help')"
-        >
-          <v-icon :icon="mdiHelpCircleOutline" size="16" />
-          <v-tooltip activator="parent" location="bottom">
-            {{ $t('help.title') }}
-          </v-tooltip>
-        </v-btn>
-
-        <v-btn
-          icon
-          size="x-small"
-          variant="text"
-          class="header-action-btn"
-          :aria-label="$t('about.title')"
-          @click="$emit('show-about')"
-        >
-          <v-icon :icon="mdiInformationOutline" size="16" />
-          <v-tooltip activator="parent" location="bottom">
-            {{ $t('about.title') }}
-          </v-tooltip>
-        </v-btn>
-
-        <v-btn
-          icon
-          size="x-small"
-          variant="text"
-          class="header-action-btn"
-          :aria-label="$t('sidebar.github')"
-          @click="$emit('open-github')"
-        >
-          <v-icon :icon="mdiGithub" size="16" />
-          <v-tooltip activator="parent" location="bottom">
-            {{ $t('sidebar.github') }}
-          </v-tooltip>
-        </v-btn>
+        <button
+          type="button"
+          class="lang-btn"
+          :title="localeTooltip"
+          :aria-label="localeTooltip"
+          @click="toggleLanguage"
+        >{{ currentLocale }}</button>
 
         <v-btn
           icon
@@ -157,10 +147,9 @@ import {
   mdiClose,
   mdiCloudSyncOutline,
   mdiCog,
+  mdiCropFree,
   mdiDownloadCircle,
-  mdiGithub,
-  mdiHelpCircleOutline,
-  mdiInformationOutline,
+  mdiPageLayoutSidebarLeft,
   mdiWindowMaximize,
   mdiWindowMinimize,
   mdiWindowRestore,
@@ -168,18 +157,26 @@ import {
 import { getCurrentWindow, type Window as TauriWindow } from '@tauri-apps/api/window'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { openAsk, pendingAsk } from '@/agent/desktopAsk'
 import { isScoopInstall as detectScoopInstall } from '@/api/app'
 import UpdateDialog from '@/components/dialogs/UpdateDialog.vue'
+import { useStorage } from '@/composables/useStorage'
 import { useThemeToggle } from '@/composables/useTheme'
 import { useUpdate } from '@/composables/useUpdate'
 import { isMac, SHOW_WINDOW_CONTROLS } from '@/utils/platform'
 
-defineEmits<{
-  (e: 'show-settings'): void
-  (e: 'show-help'): void
-  (e: 'show-about'): void
-  (e: 'open-github'): void
+defineProps<{
+  /** rail 已收起/隐藏时在标题栏左侧显示展开按钮。 */
+  sidebarHidden?: boolean
 }>()
+
+defineEmits<{
+  (e: 'toggle-sidebar'): void
+  (e: 'show-settings'): void
+}>()
+
+const { locale, t } = useI18n()
+const { setItem } = useStorage()
 
 let appWindow: TauriWindow | null = null
 
@@ -190,7 +187,7 @@ const isScoopInstall = ref(false)
 onMounted(async () => {
   isScoopInstall.value = await detectScoopInstall().catch(() => false)
 })
-const { t } = useI18n()
+
 const { themeIcon, themeTooltip, toggleTheme } = useThemeToggle()
 const {
   hasUpdate,
@@ -202,6 +199,26 @@ const {
   checkForUpdate,
   installUpdate,
 } = useUpdate()
+
+// 语言切换（原底栏入口迁移至标题栏）
+const currentLocale = computed(() => (locale.value === 'zh' ? 'zh-CN' : 'en-US'))
+
+const localeTooltip = computed(() => t('desktop.shell.header.language'))
+
+/**
+ * 全局快速问答：以空上下文打开问答卡。已有问答卡打开时不覆盖它，
+ * 否则会把用户正在编辑的上下文和问题清空。
+ */
+function openQuickAsk() {
+  if (pendingAsk.value) return
+  openAsk({ title: '', text: '' })
+}
+
+const toggleLanguage = async () => {
+  const newLang = locale.value === 'zh' ? 'en' : 'zh'
+  locale.value = newLang
+  await setItem('language', newLang)
+}
 
 const updateStatus = computed(() => {
   if (isInstalling.value) {
@@ -271,7 +288,7 @@ const onDragMouseDown = async (e: MouseEvent) => {
   if (!appWindow) return
   if (e.button !== 0) return
   const target = e.target as HTMLElement
-  if (target.closest('.header-right, .global-actions, .update-notice')) {
+  if (target.closest('.header-right, .global-actions, .header-left button, .update-notice')) {
     return
   }
   try {
@@ -287,7 +304,7 @@ const onDragDoubleClick = async (e: MouseEvent) => {
   e.preventDefault()
   if (!appWindow) return
   const target = e.target as HTMLElement
-  if (target.closest('.header-right, .global-actions, .update-notice')) {
+  if (target.closest('.header-right, .global-actions, .header-left button, .update-notice')) {
     return
   }
   try {
@@ -353,11 +370,14 @@ const handleClose = async () => {
   display: flex;
   align-items: center;
   min-width: 8px;
-  pointer-events: none;
 }
 
 .header-left--mac {
   min-width: 78px;
+}
+
+.expand-btn {
+  color: rgba(var(--v-theme-on-surface), 0.68);
 }
 
 .header-center {
@@ -427,6 +447,73 @@ const handleClose = async () => {
 
 .update-available {
   color: rgb(var(--v-theme-error));
+}
+
+/* 语言切换（原底栏文字按钮迁移至标题栏） */
+.lang-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: rgba(var(--v-theme-on-surface), 0.68);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.lang-btn:hover {
+  background: rgba(var(--v-theme-primary), 0.12);
+  color: rgb(var(--v-theme-primary));
+}
+
+.lang-btn:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 1px;
+}
+
+/* 全局快速问答：带可见文字；位于 .global-actions（no-drag）内，不参与标题栏拖拽 */
+.quick-ask-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: rgba(var(--v-theme-on-surface), 0.68);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.quick-ask-btn:hover {
+  background: rgba(var(--v-theme-primary), 0.12);
+  color: rgb(var(--v-theme-primary));
+}
+
+.quick-ask-btn:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 1px;
+}
+
+/* 小窗口：只留图标，文字由 title / aria-label 提供 */
+@media (max-width: 760px) {
+  .quick-ask-label {
+    display: none;
+  }
+
+  .quick-ask-btn {
+    width: 22px;
+    padding: 0;
+    justify-content: center;
+  }
 }
 
 .header-right {

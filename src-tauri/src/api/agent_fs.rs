@@ -40,3 +40,33 @@ pub fn write_file(path: String, content: String) -> Result<(), String> {
 pub fn file_exists(path: String) -> bool {
   Path::new(&path).exists()
 }
+
+/// Check only directory metadata. Do not enumerate project contents.
+#[tauri::command]
+pub async fn workspace_is_directory(path: String) -> Result<bool, String> {
+  if !Path::new(&path).is_absolute() || path.contains(['\0', '\r', '\n']) {
+    return Ok(false);
+  }
+  match tokio::fs::metadata(path).await {
+    Ok(meta) => Ok(meta.is_dir()),
+    Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+    Err(err) => Err(err.to_string()),
+  }
+}
+
+#[cfg(test)]
+mod workspace_tests {
+  use super::*;
+
+  #[tokio::test]
+  async fn only_existing_absolute_directories_are_workspaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture");
+    let check = |p: &Path| workspace_is_directory(p.to_string_lossy().into_owned());
+    assert!(check(dir.path()).await.unwrap());
+    assert!(!check(Path::new(".")).await.unwrap());
+    assert!(!check(&path).await.unwrap());
+    fs::write(&path, b"fixture").unwrap();
+    assert!(!check(&path).await.unwrap());
+  }
+}

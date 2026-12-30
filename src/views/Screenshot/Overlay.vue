@@ -74,7 +74,7 @@
 
     <!-- Windows 录屏改用独立的原生边框，其他平台继续在这里绘制。 -->
     <div v-if="mode === 'record' && selection" class="record-frame" :style="selectionStyle">
-      <div class="rec-badge" :class="{ flipped: badgeFlipped }">
+      <div v-if="selection.y * cssScale.y >= 40" class="rec-badge">
         <span class="rec-dot" :class="{ paused: recordPaused }"></span>{{ recordPaused ? t('screenshot.record.paused') : 'REC' }} {{ recordElapsedLabel }}
       </div>
     </div>
@@ -1277,16 +1277,17 @@ body:has(.overlay-root:is(.is-scrolling, .is-recording)) {
 
 .record-frame {
   position: absolute;
-  border: 2px solid rgba(255, 82, 82, 0.95);
-  outline: 1px solid rgba(255, 255, 255, 0.35);
-  outline-offset: 1px;
+  /* 非 Windows 平台可能直接采集覆盖层。描边与计时器都要留在录制区域外。 */
+  box-shadow:
+    0 0 0 2px rgba(255, 82, 82, 0.95),
+    0 0 0 3px rgba(255, 255, 255, 0.35);
   pointer-events: none;
   z-index: 2;
 }
 
 .rec-badge {
   position: absolute;
-  top: -34px;
+  bottom: calc(100% + 8px);
   right: 0;
   display: inline-flex;
   align-items: center;
@@ -1298,14 +1299,9 @@ body:has(.overlay-root:is(.is-scrolling, .is-recording)) {
   color: #ff8a80;
   font: 700 12px/1.4 var(--jedi-font-mono, monospace);
   font-variant-numeric: tabular-nums;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
   backdrop-filter: blur(12px);
   white-space: nowrap;
-}
-
-.rec-badge.flipped {
-  top: 7px;
-  right: 7px;
 }
 
 .rec-dot.paused {
@@ -1531,14 +1527,14 @@ body:has(.overlay-root:is(.is-scrolling, .is-recording)) {
 .tb-btn:focus-visible,
 .color-choice:focus-visible,
 .annotation-size input:focus-visible {
-  outline: 2px solid #69b8ff;
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
 .tb-btn[aria-pressed='true'] {
-  background: rgba(83, 155, 245, 0.22);
+  background: rgb(var(--accent-rgb) / 0.22);
   color: #b8d8ff;
-  box-shadow: inset 0 0 0 1px rgba(83, 155, 245, 0.6);
+  box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.6);
 }
 
 .tb-btn:disabled {
@@ -1548,14 +1544,15 @@ body:has(.overlay-root:is(.is-scrolling, .is-recording)) {
 
 .tb-primary {
   padding: 0 10px;
-  background: #2f68e0;
-  color: #fff;
+  background: var(--accent);
+  color: var(--on-accent);
   font-weight: 600;
   white-space: nowrap;
 }
 
 .tb-primary:enabled:hover {
-  background: #2456bf;
+  background: var(--accent-hover, var(--accent));
+  filter: brightness(0.94);
 }
 
 .color-choice {
@@ -1589,7 +1586,7 @@ body:has(.overlay-root:is(.is-scrolling, .is-recording)) {
 
 .annotation-size input {
   width: 84px;
-  accent-color: #69b8ff;
+  accent-color: var(--accent);
   cursor: pointer;
 }
 

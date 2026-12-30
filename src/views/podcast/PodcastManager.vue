@@ -1,211 +1,241 @@
 <template>
-  <div class="podcast-manager scifi-page">
-    <div class="content-wrapper">
-      <!-- Main Content -->
-      <div class="main-content d-flex flex-column h-100 overflow-hidden">
-
-        <!-- Page Header: aligned with chat/hosts page header tokens -->
-        <div class="podcast-header">
-          <div class="header-logo">
-            <template v-if="currentView === 'detail'">
-              <button
-                type="button"
-                class="header-back-btn"
-                :aria-label="$t('common.back')"
-                :title="$t('common.back')"
-                @click="goBack"
-              >
-                <v-icon :icon="mdiArrowLeft" size="18" aria-hidden="true" />
-              </button>
-              <span class="header-title">{{ currentSub?.title || $t('common.back') }}</span>
-            </template>
-            <template v-else-if="currentView === 'history'">
-              <button
-                type="button"
-                class="header-back-btn"
-                :aria-label="$t('common.back')"
-                :title="$t('common.back')"
-                @click="goBackFromHistory"
-              >
-                <v-icon :icon="mdiArrowLeft" size="18" aria-hidden="true" />
-              </button>
-              <span class="header-title">{{ $t('podcast.historyTitle') }}</span>
-            </template>
-            <template v-else>
-              <v-icon :icon="mdiPodcast" size="18" aria-hidden="true" />
-              <span class="header-title">{{ $t('sidebar.podcast') }}</span>
-            </template>
-          </div>
-
-          <div v-if="currentView === 'library'" class="header-actions">
-            <div class="input-wrapper">
-              <v-icon :icon="mdiMagnify" size="16" class="search-icon" aria-hidden="true" />
-              <input
-                v-model="searchQuery"
-                type="text"
-                class="console-input"
-                :placeholder="$t('common.search')"
-                :aria-label="$t('common.search')"
-              />
-            </div>
-            <button
-              type="button"
-              class="console-btn icon-only"
-              :disabled="libraryRefreshLoading"
-              :title="$t('common.refresh')"
-              :aria-label="$t('common.refresh')"
-              @click="refreshLibrary"
-            >
-              <span class="btn-icon" :class="{ spinning: libraryRefreshLoading }">↻</span>
-            </button>
-            <button
-              type="button"
-              class="console-btn icon-only"
-              :title="$t('podcast.historyTitle')"
-              :aria-label="$t('podcast.historyTitle')"
-              @click="openHistory"
-            >
-              <v-icon :icon="mdiHistory" size="16" aria-hidden="true" />
-            </button>
-            <button type="button" class="header-primary-btn" @click="openAddDialog">
-              <v-icon :icon="mdiPlus" size="16" aria-hidden="true" />
-              <span>{{ $t('podcast.addSubscription') }}</span>
-            </button>
+  <div class="podcast-manager">
+    <div class="pod-shell">
+      <!-- 页头：标题 + 视图动作（设计稿 .between.head） -->
+      <div class="pod-head">
+        <div class="pod-head-title">
+          <button
+            v-if="localView !== 'library'"
+            type="button"
+            class="pod-icon-btn"
+            :aria-label="$t('common.back')"
+            :title="$t('common.back')"
+            @click="goBackFromView"
+          >
+            <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 5L3 12 10 19M3 12H21" /></svg>
+          </button>
+          <span v-else class="pod-glyph" aria-hidden="true">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10V14M7 6V18M12 3V21M17 7V17M22 10V14" /></svg>
+          </span>
+          <div class="pod-heading">
+            <h1>{{ headingTitle }}</h1>
+            <small v-if="localView === 'library'">{{ $t('desktop.pod.subtitle') }} · {{ $t('desktop.pod.showCount', { n: subscriptions.length }) }}</small>
+            <small v-else-if="localView === 'detail'">{{ currentSub?.author || currentSub?.owner_name || '' }}</small>
+            <small v-else-if="localView === 'player'">{{ $t('desktop.pod.nowPlayingSub') }}</small>
+            <small v-else>&nbsp;</small>
           </div>
         </div>
 
-        <!-- Content Area -->
-        <div class="main-content-area">
-          <template v-if="currentView === 'library'">
-            <!-- 首页：继续收听 + 最近更新（§3.5）；空态由区块自身隐藏 -->
-            <div v-if="continueEntries.length || recentUpdates.length" class="home-sections console-scroll">
-              <section
-                v-if="continueEntries.length"
-                class="home-section"
-                :aria-label="$t('podcast.continueListening')"
-              >
-                <div class="section-head">
-                  <span class="section-title">{{ $t('podcast.continueListening') }}</span>
-                </div>
-                <div class="section-scroll">
-                  <button
-                    v-for="entry in continueEntries"
-                    :key="episodeDomKey(entry.episode)"
-                    type="button"
-                    class="continue-card"
-                    :title="$t('podcast.play')"
-                    @click="playEpisode(entry.episode)"
-                  >
-                    <span class="card-cover">
-                      <img
-                        v-if="entry.episode.image_url"
-                        :src="entry.episode.image_url"
-                        alt=""
-                        loading="lazy"
-                      />
-                      <span v-else class="cover-fallback" aria-hidden="true">📻</span>
-                    </span>
-                    <span class="card-body">
-                      <span class="card-episode-title">{{ entry.episode.title }}</span>
-                      <span class="card-show-name">{{ entry.subscription_title }}</span>
-                      <span class="card-progress">
-                        <span class="mini-progress">
-                          <span
-                            class="mini-progress-fill"
-                            :style="{ width: `${progressPercentOf(entry.episode) ?? 0}%` }"
-                          />
-                        </span>
-                        <span class="card-remaining">{{ remainingTextOf(entry.episode) || '' }}</span>
-                      </span>
-                    </span>
-                    <span class="card-play" aria-hidden="true">▶</span>
-                  </button>
-                </div>
-              </section>
+        <div v-if="localView === 'library'" class="pod-head-actions">
+          <div class="input-wrapper search-box">
+            <svg class="search-icon" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M15 15L21 21" /></svg>
+            <input
+              v-model="searchQuery"
+              type="text"
+              class="console-input"
+              :placeholder="$t('desktop.pod.searchPlaceholder')"
+              :aria-label="$t('common.search')"
+            />
+          </div>
+          <button
+            type="button"
+            class="pod-btn outline"
+            :disabled="libraryRefreshLoading"
+            :title="$t('common.refresh')"
+            :aria-label="$t('common.refresh')"
+            @click="refreshLibrary"
+          >
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" :class="{ spinning: libraryRefreshLoading }"><path d="M20 11A8 8 0 1 0 19 16M20 4V11H13" /></svg>
+          </button>
+          <button
+            type="button"
+            class="pod-btn outline"
+            :title="$t('podcast.historyTitle')"
+            :aria-label="$t('podcast.historyTitle')"
+            @click="openHistory"
+          >
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12M12 7V12L16 14" /></svg>
+          </button>
+          <button type="button" class="pod-btn primary" @click="openAddDialog">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4V20M4 12H20" /></svg>
+            <span>{{ $t('podcast.addSubscription') }}</span>
+          </button>
+        </div>
+      </div>
 
-              <section
-                v-if="recentUpdates.length"
-                class="home-section"
-                :aria-label="$t('podcast.recentUpdates')"
-              >
-                <div class="section-head">
-                  <span class="section-title">{{ $t('podcast.recentUpdates') }}</span>
-                </div>
-                <div class="section-scroll">
-                  <button
-                    v-for="ep in recentUpdates"
-                    :key="episodeDomKey(ep)"
-                    type="button"
-                    class="continue-card recent-card"
-                    :title="ep.podcast_name"
-                    @click="openRecentUpdate(ep)"
-                  >
-                    <span class="card-cover">
-                      <img v-if="ep.image_url" :src="ep.image_url" alt="" loading="lazy" />
-                      <span v-else class="cover-fallback" aria-hidden="true">📻</span>
-                      <span class="new-badge">{{ $t('podcast.newBadge') }}</span>
-                    </span>
-                    <span class="card-body">
-                      <span class="card-episode-title">{{ ep.title }}</span>
-                      <span class="card-show-name">{{ ep.podcast_name }}</span>
-                      <span class="card-remaining">{{ ep.duration || '' }}</span>
-                    </span>
-                    <span class="card-play" aria-hidden="true">›</span>
-                  </button>
-                </div>
-              </section>
+      <!-- 内容区 -->
+      <div class="pod-content">
+        <!-- ===== 订阅库首页 ===== -->
+        <template v-if="localView === 'library'">
+          <!-- 继续收听（§3.5）：有在途收听才显示 -->
+          <section v-if="continueEntries.length" class="resume-strip" :aria-label="$t('podcast.continueListening')">
+            <div class="strip-head">
+              <span class="strip-title">{{ $t('podcast.continueListening') }}</span>
             </div>
-
-            <!-- 资料库加载 / 数据库错误反馈（迁移失败明确提示，允许重试） -->
-            <div v-if="homeErrorText" class="home-error" role="alert">
-              <span class="home-error-text">{{ homeErrorText }}</span>
-              <button type="button" class="console-btn" @click="retryHomeLoad">
-                <span class="btn-text">{{ $t('podcast.retry') }}</span>
+            <div class="strip-scroll">
+              <button
+                v-for="entry in continueEntries"
+                :key="episodeDomKey(entry.episode)"
+                type="button"
+                class="resume-card"
+                :title="$t('podcast.play')"
+                @click="playFromList(entry.episode)"
+              >
+                <span class="card-cover">
+                  <img v-if="entry.episode.image_url" :src="entry.episode.image_url" alt="" loading="lazy" />
+                  <span v-else class="cover-fallback" aria-hidden="true">📻</span>
+                </span>
+                <span class="card-body">
+                  <span class="card-episode-title">{{ entry.episode.title }}</span>
+                  <span class="card-show-name">{{ entry.subscription_title }}</span>
+                  <span class="card-progress">
+                    <span class="mini-progress">
+                      <span
+                        class="mini-progress-fill"
+                        :style="{ width: `${progressPercentOf(entry.episode) ?? 0}%` }"
+                      />
+                    </span>
+                    <span class="card-remaining">{{ remainingTextOf(entry.episode) || '' }}</span>
+                  </span>
+                </span>
+                <span class="card-play" aria-hidden="true">▶</span>
               </button>
             </div>
+          </section>
 
-            <PodcastLibrary
-              :subscriptions="subscriptions"
-              :search-query="searchQuery"
-              :loading="loading"
-              :current-playing="currentPlaying"
-              :current-playing-sub-url="currentPlayingSubUrl"
-              @select="selectSubscription"
-              @add="openAddDialog"
-            />
-          </template>
-
-          <PodcastDetail
-            v-else-if="currentView === 'detail' && currentSub"
-            :current-sub="currentSub"
-            :episodes="episodes"
-            :visible-episodes="visibleEpisodes"
-            :episodes-loading="episodesLoading"
-            :refresh-loading="refreshLoading"
-            :refresh-error="detailRefreshError"
+          <!-- 订阅封面网格（Podcast.dc.html .podgrid） -->
+          <PodcastLibrary
+            :subscriptions="subscriptions"
+            :search-query="searchQuery"
+            :loading="loading"
             :current-playing="currentPlaying"
             :current-playing-sub-url="currentPlayingSubUrl"
-            :is-playing-this-sub="!!(currentPlaying && currentPlayingSubUrl === currentSub.rss_url)"
-            :episode-dom-key="episodeDomKey"
-            :format-month="formatMonth"
-            :format-day="formatDay"
-            v-model:load-more-trigger="episodesLoadMoreTrigger"
-            v-model:status-filter="statusFilter"
-            @play-episode="playEpisode"
-            @play-latest="playLatestEpisode"
-            @show-notes="openShowNotes"
-            @refresh="refreshSub(currentSub)"
-            @retry-refresh="retryDetailRefresh"
-            @unsubscribe="unsubscribe(currentSub)"
-            @scroll-to-playing="scrollToPlaying"
+            @select="selectShow"
+            @add="openAddDialog"
           />
 
-          <PodcastHistory v-else-if="currentView === 'history'" @play="playEpisode" />
-        </div>
+          <!-- 区块错误横幅（迁移失败/数据库错误允许重试） -->
+          <div v-if="homeErrorText" class="home-error" role="alert">
+            <span class="home-error-text">{{ homeErrorText }}</span>
+            <button type="button" class="pod-btn outline" @click="retryHomeLoad">
+              {{ $t('podcast.retry') }}
+            </button>
+          </div>
+
+          <!-- 单集 tab 区（设计稿 tabs：最新节目 / 稍后听 / 播放历史 + 今日摘要入口） -->
+          <div class="list-zone">
+            <div class="list-head">
+              <div class="tabs" role="tablist" :aria-label="$t('desktop.pod.title')">
+                <button
+                  v-for="tabDef in HOME_TABS"
+                  :key="tabDef.value"
+                  type="button"
+                  role="tab"
+                  class="tab"
+                  :class="{ selected: homeTab === tabDef.value }"
+                  :aria-selected="homeTab === tabDef.value"
+                  @click="homeTab = tabDef.value"
+                >
+                  {{ $t(tabDef.label) }}
+                </button>
+              </div>
+              <RouterLink to="/automation" class="digest-link">
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3H14L19 8V21H5ZM14 3V8H19M9 12H15M9 16H14" /></svg>
+                <span>{{ $t('desktop.pod.digestLink') }}</span>
+              </RouterLink>
+            </div>
+
+            <!-- 播放历史：整块视图（搜索/清空/分页齐全） -->
+            <div v-if="homeTab === 'history'" class="tab-history">
+              <PodcastHistory @play="playFromList" />
+            </div>
+
+            <!-- 最新节目 / 稍后听：设计稿 .item 行 -->
+            <div v-else class="episode-list">
+              <div
+                v-for="item in homeEpisodes"
+                :key="item.key"
+                class="episode-row"
+                role="button"
+                tabindex="0"
+                :title="item.showName"
+                @click="openHomeEpisode(item)"
+                @keydown.enter="rowEnter($event, () => openHomeEpisode(item))"
+              >
+                <span class="row-cover">
+                  <img v-if="item.episode.image_url" :src="item.episode.image_url" alt="" loading="lazy" />
+                  <span v-else class="cover-fallback" aria-hidden="true">📻</span>
+                </span>
+                <span class="row-body">
+                  <b class="row-title">{{ item.episode.title }}</b>
+                  <small class="row-sub">
+                    {{ item.showName }}<template v-if="item.durationText"> · {{ item.durationText }}</template>
+                  </small>
+                </span>
+                <button
+                  type="button"
+                  class="later-btn"
+                  :class="{ on: item.later }"
+                  :aria-pressed="item.later"
+                  :disabled="!later.ready.value || !item.episode.audio_url"
+                  :title="$t('desktop.pod.toggleLater')"
+                  :aria-label="$t('desktop.pod.toggleLater')"
+                  @click.stop="toggleLaterFor(item)"
+                >
+                  <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H16V9L19 14H5L8 9ZM12 14V22" /></svg>
+                </button>
+                <button
+                  type="button"
+                  class="play-btn"
+                  :title="$t('desktop.pod.playEpisode')"
+                  :aria-label="$t('desktop.pod.playEpisode')"
+                  @click.stop="playFromList(item.episode)"
+                >
+                  <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L20 12 6 20Z" /></svg>
+                </button>
+              </div>
+              <small v-if="!homeEpisodes.length" class="list-empty">
+                {{ homeTab === 'later' ? $t('desktop.pod.laterEmpty') : $t('desktop.pod.latestEmpty') }}
+              </small>
+            </div>
+          </div>
+        </template>
+
+        <!-- ===== 节目详情 ===== -->
+        <PodcastDetail
+          v-else-if="localView === 'detail' && currentSub"
+          :current-sub="currentSub"
+          :episodes="episodes"
+          :visible-episodes="visibleEpisodes"
+          :episodes-loading="episodesLoading"
+          :refresh-loading="refreshLoading"
+          :refresh-error="detailRefreshError"
+          :current-playing="currentPlaying"
+          :current-playing-sub-url="currentPlayingSubUrl"
+          :is-playing-this-sub="!!(currentPlaying && currentPlayingSubUrl === currentSub.rss_url)"
+          :episode-dom-key="episodeDomKey"
+          :format-month="formatMonth"
+          :format-day="formatDay"
+          v-model:load-more-trigger="episodesLoadMoreTrigger"
+          v-model:status-filter="statusFilter"
+          @play-episode="playFromList"
+          @play-latest="playLatestAndOpenPlayer"
+          @show-notes="openShowNotes"
+          @refresh="refreshSub(currentSub)"
+          @retry-refresh="retryDetailRefresh"
+          @unsubscribe="unsubscribe(currentSub)"
+          @scroll-to-playing="scrollToPlaying"
+        />
+
+        <!-- ===== 收听历史（头部入口） ===== -->
+        <PodcastHistory v-else-if="localView === 'history'" @play="playFromList" />
+
+        <!-- ===== 播放器（Player.dc.html） ===== -->
+        <PodcastPlayer v-else-if="localView === 'player'" @back="backFromPlayer" />
       </div>
     </div>
 
-    <!-- Add Subscription Dialog (paste link / OPML) -->
+    <!-- Add Subscription Dialog (RSS 链接 / OPML) -->
     <AddSubscriptionDialog
       v-model="showAddDialog"
       :subscriptions="subscriptions"
@@ -236,8 +266,8 @@
       >
         <!-- Fixed Top Bar -->
         <div class="notes-header-bar position-absolute top-0 right-0 w-100 d-flex justify-end pa-4" style="z-index: 20;">
-          <button class="console-btn icon-only" @click="showShowNotesDialog = false">
-            <span class="btn-icon">✕</span>
+          <button class="pod-btn outline notes-close" @click="showShowNotesDialog = false">
+            ✕
           </button>
         </div>
 
@@ -245,34 +275,43 @@
         <div class="notes-header flex-shrink-0 position-relative" style="z-index: 10;">
           <div class="d-flex align-end px-6 pt-12 pb-4 notes-header-content">
             <div class="notes-cover mr-4 flex-shrink-0">
-              <v-img
+              <img
+                v-if="currentShowNotesEpisode.image_url || currentSub?.image_url"
                 :src="currentShowNotesEpisode.image_url || currentSub?.image_url"
-                width="120"
-                height="120"
-                cover
+                alt=""
                 class="notes-cover-image"
-              ></v-img>
+              />
+              <span v-else class="notes-cover-fallback" aria-hidden="true">📻</span>
             </div>
 
             <div class="flex-grow-1 pb-1">
-              <h2 class="notes-title">[ {{ currentShowNotesEpisode.title }} ]</h2>
+              <h2 class="notes-title">{{ currentShowNotesEpisode.title }}</h2>
 
               <div class="notes-meta">
                 <span class="meta-podcast">{{ currentShowNotesEpisode.podcast_name || currentSub?.title }}</span>
                 <span class="meta-separator">|</span>
                 <span class="meta-date">{{ formatMonth(currentShowNotesEpisode.pub_date) }} {{ formatDay(currentShowNotesEpisode.pub_date) }}</span>
                 <span class="meta-separator">|</span>
-                <span class="meta-duration">{{ currentShowNotesEpisode.duration }}</span>
+                <span class="meta-duration mono">{{ currentShowNotesEpisode.duration }}</span>
               </div>
 
               <div class="d-flex align-center mt-3">
-                <button class="console-btn" @click="showShowNotesDialog = false">
-                  <span class="btn-icon">◀</span>
-                  <span class="btn-text">{{ $t('common.back') }}</span>
+                <button class="pod-btn outline" @click="showShowNotesDialog = false">
+                  {{ $t('common.back') }}
                 </button>
-                <button class="console-btn primary ml-2" @click="playEpisode(currentShowNotesEpisode)">
-                  <span class="btn-icon">▶</span>
-                  <span class="btn-text">{{ $t('podcast.play') }}</span>
+                <button class="pod-btn primary ml-2" @click="playFromList(currentShowNotesEpisode)">
+                  <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L20 12 6 20Z" /></svg>
+                  <span>{{ $t('podcast.play') }}</span>
+                </button>
+                <!-- 单集问答入口：用户明确点击才带走真实标题与简介；没有简介时不可用 -->
+                <button
+                  class="pod-btn outline ml-2"
+                  :disabled="!notesDescription"
+                  :title="notesDescription ? $t('desktop.pod.askEpisode') : $t('desktop.pod.askNoDescription')"
+                  @click="askNotes"
+                >
+                  <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3H14L19 8V21H5ZM14 3V8H19M9 12H15M9 16H14" /></svg>
+                  <span>{{ $t('desktop.pod.askEpisode') }}</span>
                 </button>
               </div>
             </div>
@@ -293,17 +332,26 @@
 </template>
 
 <script setup lang="ts">
-import { mdiArrowLeft, mdiHistory, mdiMagnify, mdiPlus, mdiPodcast } from '@mdi/js'
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { openAsk } from '@/agent/desktopAsk'
+import type { PodcastEpisode } from '@/api/podcast'
 import AppNotification from '@/components/common/AppNotification.vue'
 import AddSubscriptionDialog from '@/components/podcast/AddSubscriptionDialog.vue'
 import EpisodeShowNotes from '@/components/podcast/EpisodeShowNotes.vue'
 import ImportReportDialog from '@/components/podcast/ImportReportDialog.vue'
+import { useAppNotification } from '@/composables/useAppNotification'
+import { usePodcastLater } from '@/composables/usePodcastLater'
 import { usePodcastLibrary } from '@/composables/usePodcastLibrary'
 import { usePodcastManager } from '@/composables/usePodcastManager'
 import PodcastDetail from './PodcastDetail.vue'
 import PodcastHistory from './PodcastHistory.vue'
 import PodcastLibrary from './PodcastLibrary.vue'
+import PodcastPlayer from './PodcastPlayer.vue'
+
+const { t } = useI18n()
+const notify = useAppNotification().notify
+const later = usePodcastLater()
 
 const {
   subscriptions,
@@ -357,11 +405,180 @@ function retryHomeLoad() {
   void loadHome()
 }
 
-/** 历史视图返回资料库首页时顺手刷新首页区块（继续收听顺序可能已变化） */
-function goBackFromHistory() {
-  currentView.value = 'library'
-  void loadHome()
+// ===== 视图调度：manager 的三视图之上叠加播放器视图 =====
+type LocalView = 'library' | 'detail' | 'history' | 'player'
+const localView = ref<LocalView>('library')
+let viewBeforePlayer: LocalView = 'library'
+
+// manager 的 currentView 只会是三视图之一（'library'|'detail'|'history'），
+// 直接镜像；播放器视图由本组件独占管理
+watch(currentView, view => {
+  localView.value = view
+})
+
+/** 打开播放器视图：记录来路，返回时还原（详情/历史里的播放上下文不丢） */
+function openPlayerView() {
+  if (localView.value !== 'player') viewBeforePlayer = localView.value
+  localView.value = 'player'
 }
+
+function backFromPlayer() {
+  localView.value = viewBeforePlayer === 'player' ? 'library' : viewBeforePlayer
+}
+
+/** 历史视图返回资料库首页时顺手刷新首页区块（继续收听顺序可能已变化） */
+function goBackFromView() {
+  if (localView.value === 'player') {
+    backFromPlayer()
+    return
+  }
+  if (localView.value === 'history') {
+    currentView.value = 'library'
+    void loadHome()
+    return
+  }
+  goBack()
+}
+
+// ===== 选择节目：只进入详情。问答必须由用户在详情里明确点击才带入简介；
+// 选中节目本身不带走用户，也不触碰正在播放的会话 =====
+function selectShow(sub: Parameters<typeof selectSubscription>[0]) {
+  void selectSubscription(sub)
+}
+
+/**
+ * 简介转纯文本（与 PodcastDetail 同口径）：块级标签先断行、去掉其余标签，再用
+ * textarea 解码实体——它按纯文本解析，不会为简介里的图片发起请求。
+ */
+function descriptionText(html: string): string {
+  if (!html) return ''
+  const blocks = html.replace(/<\/(?:p|div|li|h[1-6])>|<br\s*\/?>/gi, '\n')
+  const el = document.createElement('textarea')
+  el.innerHTML = blocks.replace(/<[^>]*>/g, '')
+  return el.value
+    .split('\n')
+    .map(line => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n')
+    .trim()
+}
+
+/** 简介弹层当前单集的纯文本简介；未提供简介为空串，问答入口随之不可用。 */
+const notesDescription = computed(() =>
+  descriptionText(currentShowNotesEpisode.value?.description ?? '')
+)
+
+/**
+ * 单集问答：只在用户明确点击时把真实单集标题与简介带入首页问答（openAsk 只预填
+ * 不发送）。未提供简介就不进入问答；不伪造音频转写，也不打断播放。
+ */
+function askNotes() {
+  const episode = currentShowNotesEpisode.value
+  const description = notesDescription.value
+  if (!episode || !description) return
+  const show = episode.podcast_name || currentSub.value?.title || ''
+  openAsk({
+    title: t('desktop.pod.askEpisodeTitle', { episode: episode.title }),
+    text: t('desktop.pod.askEpisodeText', { show, episode: episode.title, description }),
+  })
+}
+
+/** 行内按钮各自响应 Enter；只有焦点在行本身时，Enter 才触发行的主操作。 */
+function rowEnter(event: KeyboardEvent, action: () => void) {
+  if (event.target !== event.currentTarget) return
+  event.preventDefault()
+  action()
+}
+
+// ===== 播放入口：统一走 manager.playEpisode（稳定 ID 链路），并打开播放器视图 =====
+function playFromList(ep: PodcastEpisode) {
+  playEpisode(ep)
+  openPlayerView()
+}
+
+function playLatestAndOpenPlayer() {
+  playLatestEpisode()
+  openPlayerView()
+}
+
+// ===== 首页 tab：最新节目 / 稍后听 / 播放历史 =====
+const HOME_TABS = [
+  { value: 'latest', label: 'desktop.pod.tabs.latest' },
+  { value: 'later', label: 'desktop.pod.tabs.later' },
+  { value: 'history', label: 'desktop.pod.tabs.history' },
+] as const
+
+const homeTab = ref<'latest' | 'later' | 'history'>('latest')
+
+interface HomeEpisodeItem {
+  key: string
+  episode: PodcastEpisode
+  showName: string
+  durationText: string
+  later: boolean
+}
+
+/** tab 数据源：最新节目（跨订阅最近更新）与稍后听书签；统一为展示行 */
+const homeEpisodes = computed<HomeEpisodeItem[]>(() => {
+  if (homeTab.value === 'later') {
+    return later.entries.value.map(entry => {
+      const episode = later.toEpisode(entry)
+      return {
+        key: entry.key,
+        episode,
+        showName: entry.podcastName,
+        durationText: entry.duration ? formatDurationText(entry.duration) : '',
+        later: true,
+      }
+    })
+  }
+  return recentUpdates.value.map(ep => ({
+    key: episodeDomKey(ep),
+    episode: ep,
+    showName: ep.podcast_name,
+    durationText: ep.duration ? formatDurationText(ep.duration) : '',
+    later: later.isLater(ep),
+  }))
+})
+
+/** RSS 时长串转「约 N 分钟」展示；解析失败原样展示 */
+function formatDurationText(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  if (/^\d+$/.test(trimmed)) {
+    return t('desktop.pod.minutes', { n: Math.max(1, Math.round(Number(trimmed) / 60)) })
+  }
+  const parts = trimmed.split(':').map(part => Number.parseInt(part, 10))
+  if (parts.length === 0 || parts.length > 3 || parts.some(Number.isNaN)) return trimmed
+  const [seconds, minutes = 0, hours = 0] = parts.reverse()
+  return t('desktop.pod.minutes', {
+    n: Math.max(1, hours * 60 + minutes + Math.round(seconds / 60)),
+  })
+}
+
+function toggleLaterFor(item: HomeEpisodeItem) {
+  const added = later.toggle(item.episode)
+  notify(t(added ? 'desktop.pod.laterAdded' : 'desktop.pod.laterRemoved'), 'success')
+}
+
+/**
+ * 首页单集行的主点击：沿用「最近更新入口」语义——按稳定订阅 ID 打开所属
+ * 节目详情；找不到活跃订阅（已退订/未入库）退回直接播放。播放由行内按钮承接。
+ */
+function openHomeEpisode(item: HomeEpisodeItem) {
+  openRecentUpdate(item.episode)
+}
+
+// ===== 页头标题 =====
+const headingTitle = computed(() => {
+  if (localView.value === 'library') return t('desktop.pod.title')
+  if (localView.value === 'detail') return currentSub.value?.title || t('desktop.pod.title')
+  if (localView.value === 'player') return t('desktop.pod.nowPlaying')
+  return t('podcast.historyTitle')
+})
+
+// 稍后听书签可能尚未从本地存储读取完成：进入页面确保已加载（幂等）
+void later.load()
 </script>
 
 <style scoped>
@@ -371,161 +588,208 @@ function goBackFromHistory() {
   overflow: hidden;
 }
 
-.search-icon {
-  color: var(--text-subtle);
-  margin-right: 8px;
-  flex-shrink: 0;
-}
-
-.content-wrapper {
-  position: relative;
-  z-index: 2;
+.pod-shell {
   height: 100%;
   display: flex;
   flex-direction: column;
 }
 
-.main-content {
-  height: 100%;
-}
-
-.main-content-area {
-  flex: 1;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-/* Page header: aligned with chat/hosts page header tokens */
-.podcast-header {
+/* ===== 页头 ===== */
+.pod-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   flex-shrink: 0;
-  min-height: 60px;
-  padding: 12px 24px;
-  background: var(--bg);
+  min-height: 62px;
+  padding: 10px 22px;
   border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  flex-wrap: wrap;
 }
 
-.podcast-header .header-logo {
+.pod-head-title {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
-  color: var(--text);
 }
 
-.podcast-header .header-title {
-  font-size: 15px;
+.pod-glyph {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: rgb(var(--accent-rgb) / 0.12);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.pod-heading {
+  min-width: 0;
+}
+
+.pod-heading h1 {
+  margin: 0;
+  font-size: 21px;
   font-weight: 600;
-  font-family: var(--jedi-font-ui);
+  letter-spacing: -0.4px;
+  line-height: 1.3;
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.header-back-btn {
+.pod-heading small {
+  display: block;
+  margin-top: 1px;
+  color: var(--text-muted);
+}
+
+.pod-icon-btn {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   flex-shrink: 0;
   color: var(--text-muted);
   background: transparent;
   border: none;
-  border-radius: 8px;
+  border-radius: 9px;
   cursor: pointer;
   transition: background var(--motion-fast), color var(--motion-fast);
 }
 
-.header-back-btn:hover {
+.pod-icon-btn:hover {
   background: var(--bg-elevated-2);
   color: var(--text);
 }
 
-.header-actions {
+.pod-head-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
-.header-primary-btn {
+.search-box {
+  min-width: 150px;
+  max-width: 220px;
+}
+
+.search-icon {
+  color: var(--text-subtle);
+  flex-shrink: 0;
+}
+
+/* ===== 按钮 ===== */
+.pod-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 0 14px;
+  justify-content: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 13px;
+  font: inherit;
   font-size: 13px;
-  font-weight: 500;
-  font-family: var(--jedi-font-ui);
-  color: var(--on-accent);
-  background: var(--accent);
-  border: 1px solid var(--accent);
-  border-radius: 8px;
+  border: 0;
+  border-radius: 10px;
   cursor: pointer;
-  transition: background var(--motion-fast), border-color var(--motion-fast);
+  color: var(--text);
+  background: transparent;
+  transition: background var(--motion-fast), color var(--motion-fast), border-color var(--motion-fast), filter var(--motion-fast);
 }
 
-.header-primary-btn:hover {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+.pod-btn:hover {
+  background: rgb(var(--accent-rgb) / 0.1);
+  color: var(--accent);
 }
 
-/* 首页：继续收听 / 最近更新 */
-.home-sections {
-  flex-shrink: 0;
-  padding: 14px 24px 2px;
+.pod-btn.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.pod-btn.primary:hover {
+  background: var(--accent-hover, var(--accent));
+  color: var(--on-accent);
+  filter: brightness(0.95);
+}
+
+.pod-btn.outline {
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.pod-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.pod-btn:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.55);
+  outline-offset: 1px;
+}
+
+/* ===== 内容区 ===== */
+.pod-content {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  padding: 12px 22px 0;
+  gap: 12px;
+  overflow: hidden;
 }
 
-.home-section .section-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+/* ===== 继续收听条 ===== */
+.resume-strip {
+  flex-shrink: 0;
+}
+
+.strip-head {
   margin-bottom: 8px;
 }
 
-.section-title {
+.strip-title {
   font-size: 13px;
   font-weight: 600;
-  font-family: var(--jedi-font-ui);
   color: var(--text);
-  letter-spacing: 0.4px;
+  letter-spacing: 0.3px;
 }
 
-.section-scroll {
+.strip-scroll {
   display: flex;
   gap: 10px;
   overflow-x: auto;
   padding-bottom: 6px;
 }
 
-.continue-card {
+.resume-card {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 300px;
+  width: 290px;
   flex-shrink: 0;
   padding: 10px;
   text-align: left;
+  font: inherit;
+  color: inherit;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 12px;
   cursor: pointer;
   transition: border-color var(--motion-fast), background var(--motion-fast);
 }
 
-.continue-card:hover {
-  border-color: var(--accent);
+.resume-card:hover {
+  border-color: rgb(var(--accent-rgb) / 0.55);
   background: var(--bg-elevated-2);
 }
 
-.continue-card:focus-visible {
+.resume-card:focus-visible {
   outline: 2px solid rgb(var(--accent-rgb) / 0.55);
   outline-offset: 1px;
 }
@@ -534,10 +798,10 @@ function goBackFromHistory() {
   position: relative;
   display: grid;
   place-items: center;
-  width: 48px;
-  height: 48px;
+  width: 46px;
+  height: 46px;
   flex-shrink: 0;
-  border-radius: 8px;
+  border-radius: 9px;
   overflow: hidden;
   background: var(--bg-elevated-2);
 }
@@ -549,20 +813,8 @@ function goBackFromHistory() {
 }
 
 .cover-fallback {
-  font-size: 18px;
+  font-size: 17px;
   opacity: 0.7;
-}
-
-.new-badge {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  padding: 1px 5px;
-  font-size: 9px;
-  font-weight: 700;
-  color: var(--on-accent);
-  background: var(--accent);
-  border-radius: 6px;
 }
 
 .card-body {
@@ -608,7 +860,7 @@ function goBackFromHistory() {
 .mini-progress-fill {
   position: absolute;
   inset: 0 auto 0 0;
-  background: linear-gradient(90deg, var(--accent), var(--accent-hover));
+  background: linear-gradient(90deg, var(--accent), var(--accent-hover, var(--accent)));
 }
 
 .card-remaining {
@@ -631,17 +883,16 @@ function goBackFromHistory() {
   background: rgb(var(--accent-rgb) / 0.12);
 }
 
-/* 资料库加载/数据库错误横幅 */
+/* ===== 区块错误横幅 ===== */
 .home-error {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-shrink: 0;
-  margin: 8px 24px 0;
   padding: 8px 12px;
-  border: 1px solid rgb(var(--danger-rgb, 211 47 47) / 0.5);
-  border-radius: 8px;
-  background: rgb(var(--danger-rgb, 211 47 47) / 0.08);
+  border: 1px solid rgb(var(--danger-rgb, 219 59 75) / 0.5);
+  border-radius: 10px;
+  background: rgb(var(--danger-rgb, 219 59 75) / 0.08);
 }
 
 .home-error-text {
@@ -651,5 +902,360 @@ function goBackFromHistory() {
   color: var(--text);
 }
 
-/* Dialogs */
+/* ===== tab 区（列表区：head + 列表占满剩余空间） ===== */
+.list-zone {
+  flex: 1 1 0;
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+}
+
+.list-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+}
+
+/* 今日摘要入口（设计稿 tabs 行右侧的链接）：文字底边与 tab 对齐 */
+.digest-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 7px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  color: var(--accent);
+  font-size: 13px;
+  text-decoration: none;
+  transition: background var(--motion-fast);
+}
+
+.digest-link:hover {
+  background: rgb(var(--accent-rgb) / 0.08);
+}
+
+.digest-link:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.55);
+  outline-offset: 2px;
+}
+
+.tabs {
+  display: flex;
+  gap: 22px;
+}
+
+.tab {
+  padding: 0 2px 9px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  cursor: pointer;
+  transition: color var(--motion-fast), border-color var(--motion-fast);
+}
+
+.tab:hover {
+  color: var(--accent);
+  background: transparent;
+}
+
+.tab.selected {
+  color: var(--accent);
+  background: transparent;
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+.tab:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.55);
+  outline-offset: 3px;
+}
+
+.tab-history {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  margin: 0 -22px;
+  padding: 0 22px;
+}
+
+/* ===== 最新节目 / 稍后听列表（设计稿 .item 行） ===== */
+.episode-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 14px;
+}
+
+.episode-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 6px;
+  min-height: 66px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  transition: background var(--motion-fast);
+}
+
+.episode-row:last-child {
+  border-bottom: 0;
+}
+
+.episode-row:hover {
+  background: var(--bg-elevated);
+}
+
+.episode-row:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.55);
+  outline-offset: -2px;
+}
+
+.row-cover {
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-elevated-2);
+  border: 1px solid var(--border);
+}
+
+.row-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.row-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.row-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-sub {
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.later-btn {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: color var(--motion-fast), background var(--motion-fast);
+}
+
+.later-btn:hover {
+  color: var(--accent);
+  background: rgb(var(--accent-rgb) / 0.1);
+}
+
+.later-btn.on {
+  color: var(--accent);
+  background: rgb(var(--accent-rgb) / 0.14);
+}
+
+.later-btn:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.55);
+}
+
+.play-btn {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--accent);
+  background: rgb(var(--accent-rgb) / 0.12);
+  border: 0;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background var(--motion-fast), color var(--motion-fast);
+}
+
+.play-btn:hover {
+  background: rgb(var(--accent-rgb) / 0.2);
+}
+
+.play-btn:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.55);
+}
+
+.list-empty {
+  display: block;
+  padding: 16px 6px;
+  color: var(--text-muted);
+}
+
+/* ===== 节目简介弹层 ===== */
+.notes-header-bar {
+  pointer-events: none;
+}
+
+.notes-header-bar > * {
+  pointer-events: auto;
+}
+
+.notes-close {
+  min-width: 34px;
+  padding: 0 10px;
+}
+
+.notes-header {
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
+}
+
+.notes-header-content {
+  position: relative;
+  z-index: 1;
+}
+
+.notes-cover {
+  width: 110px;
+  height: 110px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--bg-elevated-2);
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+}
+
+.notes-cover-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.notes-cover-fallback {
+  font-size: 40px;
+  opacity: 0.5;
+}
+
+.notes-title {
+  margin: 0 0 10px;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.notes-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.meta-podcast {
+  color: var(--accent);
+}
+
+.meta-separator {
+  color: var(--text-subtle);
+}
+
+.meta-date,
+.meta-duration {
+  color: var(--text-subtle);
+}
+
+.mono {
+  font-family: var(--jedi-font-mono);
+}
+
+.notes-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.notes-content {
+  max-width: 960px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.spinning {
+  animation: pod-spin 1s linear infinite;
+  display: inline-block;
+}
+
+@keyframes pod-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinning {
+    animation: none;
+  }
+}
+
+/* ===== 小窗适配 ===== */
+@media (max-width: 700px) {
+  .pod-head {
+    padding: 8px 12px;
+  }
+
+  .pod-content {
+    padding: 10px 12px 0;
+  }
+
+  .search-box {
+    max-width: none;
+    flex: 1;
+  }
+
+  .pod-head-actions {
+    width: 100%;
+  }
+
+  .tab-history {
+    margin: 0 -12px;
+    padding: 0 12px;
+  }
+
+  .episode-row {
+    flex-wrap: wrap;
+  }
+
+  .row-body {
+    flex: 1 1 140px;
+  }
+}
 </style>

@@ -4,16 +4,22 @@
   <v-app v-else>
     <div class="app-layout" :style="{ '--title-bar-height': `${TITLE_BAR_TOTAL_HEIGHT}px` }">
       <AppHeader
-        @open-github="openGithubRepo"
-        @show-help="showHelpDialog = true"
-        @show-settings="showSettingsDialog = true"
-        @show-about="showAboutDialog = true"
+        :sidebar-hidden="headerToggleVisible"
+        @toggle-sidebar="toggleSidebar"
+        @show-settings="goSettings"
       />
       <div class="content-wrapper">
-        <!-- Sidebar -->
+        <!-- Sidebar（设置路由自带左栏时隐藏；小窗以覆盖抽屉呈现） -->
         <app-sidebar
-          v-model:collapsed="sidebarCollapsed"
+          v-if="railOpen"
+          :overlay="isNarrow"
+          @navigate="overlayOpen = false"
         />
+        <div
+          v-if="railOpen && isNarrow"
+          class="rail-scrim"
+          @click="overlayOpen = false"
+        ></div>
 
         <!-- Main Content Area -->
         <div class="main-area">
@@ -22,44 +28,16 @@
             <v-container class="py-2 px-2" height="100%" fluid>
               <router-view v-slot="{ Component }">
                 <div :key="route.path" class="workspace-page">
-                  <component :is="Component" @open-settings="showSettingsDialog = true" />
+                  <component :is="Component" @open-settings="goSettings" />
                 </div>
               </router-view>
             </v-container>
           </v-main>
         </div>
       </div>
-
-      <!-- Full Width Bottom Status Bar -->
-      <div class="bottom-status-bar">
-        <div class="status-bar-left" data-tauri-no-drag>
-          <v-btn
-            icon
-            size="x-small"
-            variant="text"
-            @click="toggleSidebar"
-            class="sidebar-toggle-btn"
-          >
-            <v-icon :icon="sidebarCollapsed ? mdiMenu : mdiMenuOpen" size="16" />
-            <v-tooltip activator="parent" location="top">
-              {{ sidebarCollapsed ? t('sidebar.expand') : t('sidebar.collapse') }}
-            </v-tooltip>
-          </v-btn>
-        </div>
-        <div class="status-bar-center" data-tauri-drag-region>
-          <system-info-bar></system-info-bar>
-        </div>
-        <div class="status-bar-right" data-tauri-no-drag>
-          <button
-            class="status-text clickable"
-            :title="localeTooltip"
-            :aria-label="localeTooltip"
-            @click="toggleLanguage"
-          >{{ currentLocale }}</button>
-        </div>
-      </div>
     </div>
 
+    <AskCard />
     <!-- Dialog Components -->
     <TaskCenter v-if="taskCenter && !isBareLayout" />
     <v-snackbar v-model="taskNoticeVisible" :timeout="7000">
@@ -68,14 +46,6 @@
         <v-btn variant="text" @click="openNoticeRun">{{ t('taskInbox.title') }}</v-btn>
       </template>
     </v-snackbar>
-    <help-dialog v-model="showHelpDialog" />
-    <settings-dialog v-model="showSettingsDialog" />
-    <about-dialog
-      v-model="showAboutDialog"
-      @open-github="openGithubRepo"
-      @open-website="openProjectWebsite"
-      @open-email="sendEmail"
-    />
 
     <!-- Global Audio Element -->
     <audio
@@ -91,12 +61,11 @@
 </template>
 
 <script setup lang="ts">
-import { mdiMenu, mdiMenuOpen } from '@mdi/js'
 import { listen } from '@tauri-apps/api/event'
-import { open } from '@tauri-apps/plugin-shell'
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
+import { pendingAsk } from '@/agent/desktopAsk'
 import { openTaskCenter, taskCenter } from '@/agent/taskInbox'
 import {
   applyTaskNotice,
@@ -109,23 +78,22 @@ import {
 } from '@/agent/taskNotice'
 import { acknowledgePodcastExit } from '@/api/podcast'
 import SplashScreen from '@/components/common/SplashScreen.vue'
-import SystemInfoBar from '@/components/common/SystemInfoBar.vue'
-import AboutDialog from '@/components/dialogs/AboutDialog.vue'
-import HelpDialog from '@/components/dialogs/HelpDialog.vue'
-import SettingsDialog from '@/components/dialogs/SettingsDialog.vue'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
+import AskCard from '@/components/personal/AskCard.vue'
 import { useAudioPlayer } from '@/composables/useAudioPlayer'
 import { usePodcastLibrary } from '@/composables/usePodcastLibrary'
 import { initScreenshotHotkey } from '@/composables/useScreenshotHotkey'
 import { useStorage } from '@/composables/useStorage'
-import { initTheme } from '@/composables/useTheme'
+import { useTheme } from '@/composables/useTheme'
 import { useUpdate } from '@/composables/useUpdate'
 import { useWallpaper } from '@/composables/useWallpaper'
+import { useAssistantPrefsStore } from '@/stores/assistantPrefs'
+import { useDesktopStore } from '@/stores/desktop'
 import { TITLE_BAR_TOTAL_HEIGHT } from '@/utils/platform'
 
 const { locale, t } = useI18n()
-const { getItem, setItem } = useStorage()
+const { getItem } = useStorage()
 const { currentPlaying, setAudioRef, cleanupAudioRef, flushPodcastOnExit } = useAudioPlayer()
 // Podcast 定时刷新（§3.4）：启动检查过期订阅 + 运行期按周期（默认 60 分钟）检查。
 // 这是 App.vue 对 Podcast 模块的唯一接入点；UI 内的数据刷新由各视图自行触发。
@@ -133,17 +101,66 @@ const { startAutoRefresh, stopAutoRefresh } = usePodcastLibrary()
 const { startAutoCheck } = useUpdate()
 const router = useRouter()
 const route = useRoute()
+const desktop = useDesktopStore()
+const prefs = useAssistantPrefsStore()
+void prefs.init()
 
 // 覆盖窗口等独立路由不渲染主布局
 const isBareLayout = computed(() => route.meta.bare === true)
 
-// Tray navigation listener
-let unlistenTray: (() => void) | null = null
-const TaskCenter = defineAsyncComponent(() => import('@/views/Agents/TaskCenter.vue'))
+// 设置路由自带左栏，隐藏普通侧栏
+const settingsActive = computed(() => route.path.startsWith('/settings'))
+
+// 小窗（≤700px）时 rail 转为覆盖抽屉，由标题栏按钮开关
+const NARROW_QUERY = '(max-width: 700px)'
+const isNarrow = ref(false)
+const overlayOpen = ref(false)
+let narrowQuery: MediaQueryList | null = null
+let onNarrowChange: ((event: MediaQueryListEvent) => void) | null = null
+
+const railOpen = computed(() => {
+  if (isBareLayout.value || settingsActive.value) return false
+  return isNarrow.value ? overlayOpen.value : !desktop.sidebarCollapsed
+})
+
+const headerToggleVisible = computed(
+  () => !isBareLayout.value && !settingsActive.value && !railOpen.value
+)
+
+const toggleSidebar = () => {
+  if (isNarrow.value) {
+    overlayOpen.value = !overlayOpen.value
+    return
+  }
+  desktop.toggleSidebar()
+}
+
+// 设置入口：标题栏齿轮、Ctrl/Cmd+, 与视图的 open-settings 事件统一走该路由
+const goSettings = () => {
+  void router.push('/settings/general')
+}
+
+const onGlobalKeydown = (event: KeyboardEvent) => {
+  if (pendingAsk.value) return
+  if ((event.ctrlKey || event.metaKey) && event.key === ',') {
+    event.preventDefault()
+    goSettings()
+    return
+  }
+  if (event.key === 'Escape' && overlayOpen.value) {
+    overlayOpen.value = false
+  }
+}
+
+// 路由变化后自动收回小窗抽屉
+watch(
+  () => route.path,
+  () => {
+    overlayOpen.value = false
+  }
+)
+
 let unlistenTasks: (() => void) | undefined
-let unlistenScreenshot: (() => void) | null = null
-let unlistenScreenshotEdit: (() => void) | null = null
-let unlistenScreenshotOcr: (() => void) | null = null
 
 // 异常卸载只能尝试发起结算，下一次启动从最后一次有效写入恢复。
 const onBeforeUnload = () => {
@@ -161,14 +178,6 @@ const onPodcastExitFlush = async () => {
 }
 
 const audioEl = ref<HTMLAudioElement | null>(null)
-
-// Dialog states
-const showHelpDialog = ref(false)
-const showSettingsDialog = ref(false)
-const showAboutDialog = ref(false)
-
-// Sidebar state
-const sidebarCollapsed = ref(false)
 
 // Splash state
 const SPLASH_MIN_MS = 1800
@@ -196,20 +205,6 @@ const scheduleSplashLeave = () => {
   }, remain)
 }
 
-// Current locale display (text only: flag emojis render as "CH"/"US" letters on Windows)
-const currentLocale = computed(() => (locale.value === 'zh' ? 'zh-CN' : 'en-US'))
-
-const localeTooltip = computed(() => {
-  return locale.value === 'zh' ? 'Switch to English' : '切换到中文'
-})
-
-// Toggle language
-const toggleLanguage = async () => {
-  const newLang = locale.value === 'zh' ? 'en' : 'zh'
-  locale.value = newLang
-  await setItem('language', newLang)
-}
-
 // Initialize Audio Player
 watch(audioEl, el => {
   if (el) {
@@ -218,64 +213,62 @@ watch(audioEl, el => {
 })
 
 // Initialize language
+// Capture windows share the origin, but do not have permission to open the settings store.
+const displayLanguageKey = 'jedi:display-language'
+function syncCaptureLanguage() {
+  try {
+    const lang =
+      localStorage.getItem(displayLanguageKey) ??
+      JSON.parse(localStorage.getItem('language') ?? 'null')
+    if (lang === 'zh' || lang === 'en') locale.value = lang
+  } catch {
+    // Keep the default locale if local storage is unavailable.
+  }
+}
+function publishLanguage(lang: string) {
+  if (isBareLayout.value || (lang !== 'zh' && lang !== 'en')) return
+  try {
+    localStorage.setItem(displayLanguageKey, lang)
+  } catch {
+    // An unavailable display cache must not interrupt startup.
+  }
+}
+watch(locale, publishLanguage)
 const initLanguage = async () => {
   const savedLang = await getItem<string>('language')
-  if (savedLang) {
-    locale.value = savedLang
-  }
+  if (savedLang === 'zh' || savedLang === 'en') locale.value = savedLang
+  publishLanguage(locale.value)
 }
 
-// Toggle sidebar
-const toggleSidebar = () => {
-  sidebarCollapsed.value = !sidebarCollapsed.value
-}
-
-// Open GitHub repo
-const openGithubRepo = async () => {
-  try {
-    await open('https://github.com/yolopunk/jedi')
-  } catch (error) {
-    console.error('Failed to open GitHub repo:', error)
-  }
-}
-
-// Open project website
-const openProjectWebsite = async () => {
-  try {
-    await open('https://yolopunk.github.io/jedi')
-  } catch (error) {
-    console.error('Failed to open project website:', error)
-  }
-}
-
-// Send email
-const sendEmail = async () => {
-  try {
-    await open('mailto:cynosurech@gmail.com')
-  } catch (error) {
-    console.error('Failed to open email client:', error)
-  }
-}
-
-// Load sidebar state from storage
-const loadSidebarState = async () => {
-  const savedCollapsed = await getItem<boolean>('sidebar-collapsed')
-  if (savedCollapsed !== undefined && savedCollapsed !== null) {
-    sidebarCollapsed.value = savedCollapsed
-  }
-}
-
-// Save sidebar state to storage
-watch(sidebarCollapsed, async newVal => {
-  await setItem('sidebar-collapsed', newVal)
-})
+// Listen for tray navigation events
+const { initTheme } = useTheme()
+let stopTheme: (() => void) | undefined
+let unlistenTray: (() => void) | null = null
+const TaskCenter = defineAsyncComponent(() => import('@/views/Agents/TaskCenter.vue'))
+let unlistenScreenshot: (() => void) | null = null
+let unlistenScreenshotEdit: (() => void) | null = null
+let unlistenScreenshotOcr: (() => void) | null = null
 
 onMounted(async () => {
-  if (isBareLayout.value) return
-  initTheme()
+  if (isBareLayout.value) {
+    syncCaptureLanguage()
+    window.addEventListener('storage', syncCaptureLanguage)
+    return
+  }
+  stopTheme = initTheme()
   await initLanguage()
-  await loadSidebarState()
+  void desktop.init()
   window.addEventListener('beforeunload', onBeforeUnload)
+  window.addEventListener('keydown', onGlobalKeydown)
+
+  // 小窗断路：跨越断点时收回覆盖抽屉
+  narrowQuery = window.matchMedia(NARROW_QUERY)
+  isNarrow.value = narrowQuery.matches
+  onNarrowChange = event => {
+    isNarrow.value = event.matches
+    if (!event.matches) overlayOpen.value = false
+  }
+  narrowQuery.addEventListener('change', onNarrowChange)
 
   // 把用户保存的截图快捷键同步给后端（后端启动时先注册了默认值 F1）
   void initScreenshotHotkey()
@@ -308,7 +301,12 @@ onMounted(async () => {
       // 事件数据只带稳定 runId，无群名、正文或项目路径（A12/A13）。
       const textKey = applyTaskNotice(event.payload ?? null)
       if (!textKey) return
-      if (document.hidden && window.Notification?.permission === 'granted') {
+      if (
+        document.hidden &&
+        prefs.notify &&
+        !prefs.silent &&
+        window.Notification?.permission === 'granted'
+      ) {
         // 闭包捕获本次通知对应的运行：点击准确打开产生该通知的那条记录。
         const runId = taskNoticeRunId.value
         try {
@@ -334,16 +332,17 @@ onMounted(async () => {
   // Listen for screenshots captured with the "send to AI" action: bring the
   // window up, land on the chat view and queue the image as an attachment.
   try {
+    const { useAiChatStore } = await import('@/stores/aiChat')
     unlistenScreenshot = await listen<string>('screenshot-captured', async event => {
       const path = event.payload
       if (!path) return
+      // 在唤醒窗口前绑定接收时的会话，避免等待期间切换会话导致附件串线。
+      useAiChatStore().addPendingAttachment(path)
       const { getCurrentWindow } = await import('@tauri-apps/api/window')
       const win = getCurrentWindow()
       await win.show()
       await win.setFocus()
       await router.push('/agents/chat')
-      const { useAiChatStore } = await import('@/stores/aiChat')
-      useAiChatStore().addPendingAttachment(path)
     })
   } catch {
     // ignore if listen fails (e.g. non-Tauri env)
@@ -375,7 +374,15 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('storage', syncCaptureLanguage)
+  stopTheme?.()
   window.removeEventListener('beforeunload', onBeforeUnload)
+  window.removeEventListener('keydown', onGlobalKeydown)
+  if (narrowQuery && onNarrowChange) {
+    narrowQuery.removeEventListener('change', onNarrowChange)
+    narrowQuery = null
+    onNarrowChange = null
+  }
   if (!isBareLayout.value) cleanupAudioRef()
   stopAutoRefresh()
   unlistenPodcastExit?.()
@@ -403,6 +410,7 @@ onUnmounted(() => {
   flex: 1;
   overflow: hidden;
   min-height: 0;
+  position: relative;
 }
 
 .main-area {
@@ -429,95 +437,11 @@ onUnmounted(() => {
   flex-direction: column;
 }
 
-.bottom-status-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 24px;
-  background: linear-gradient(
-    180deg,
-    rgba(var(--v-theme-surface), 0.92) 0%,
-    rgba(var(--v-theme-surface), 0.98) 100%
-  );
-  backdrop-filter: blur(12px);
-  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.08);
-  flex-shrink: 0;
-  user-select: none;
-  font-size: 0.75rem; /* Smaller font for narrow bar */
-}
-
-.status-bar-left {
-  display: flex;
-  align-items: center;
-  padding: 0 4px;
-  min-width: 48px;
-}
-
-.status-bar-center {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-}
-
-.status-bar-center :deep(.system-bar-override) {
-  position: static;
-  width: 100%;
-}
-
-.status-bar-right {
-  display: flex;
-  align-items: center;
-  padding: 0 8px;
-  min-width: 48px;
-  justify-content: flex-end;
-}
-
-.sidebar-toggle-btn {
-  border-radius: 4px;
-  height: 20px !important;
-  width: 20px !important;
-  min-width: 20px !important;
-  padding: 0 !important;
-  transition: all 0.2s cubic-bezier(0.25, 0.8, 0.25, 1);
-}
-
-.sidebar-toggle-btn:hover {
-  background: rgba(var(--v-theme-primary), 0.1);
-  transform: scale(1.05);
-}
-
-.sidebar-toggle-btn .v-icon {
-  opacity: 0.7;
-  transition: opacity 0.2s ease;
-}
-
-.sidebar-toggle-btn:hover .v-icon {
-  opacity: 1;
-}
-
-.status-text {
-  font-size: 0.75rem;
-  color: rgba(var(--v-theme-on-surface), 0.5);
-  padding: 0 8px;
-  background: none;
-  border: none;
-  font-family: inherit;
-}
-
-.status-text.clickable {
-  cursor: pointer;
-  transition: color 0.15s ease;
-}
-
-.status-text.clickable:hover {
-  color: rgb(var(--v-theme-primary));
-}
-
-.status-text.clickable:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
-  outline-offset: 1px;
-  border-radius: 3px;
+/* 小窗下覆盖抽屉的遮罩 */
+.rail-scrim {
+  position: fixed;
+  inset: var(--title-bar-height, 32px) 0 0 0;
+  z-index: 80;
+  background: rgb(var(--ink-rgb, 0 0 0) / 0.32);
 }
 </style>

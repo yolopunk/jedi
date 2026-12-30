@@ -51,8 +51,11 @@ export interface ToolbarInfo {
   maxDurationMs: number
   /** 录制开始时刻（Unix 毫秒，计时对表用），滚动模式为 0 */
   startedAtMs: number
+  /** 有效录制毫秒数，旧版后端未提供 */
+  elapsedMs?: number
   /** 录制当前是否暂停 */
   paused: boolean
+  hideToRecord?: boolean
 }
 
 export interface RecordStartInfo {
@@ -166,8 +169,12 @@ export function toggleRegionRecordPause(): Promise<boolean> {
   return invoke('toggle_region_record_pause')
 }
 
+export function hideRecordingControls(accelerator: string): Promise<void> {
+  return invoke('hide_recording_controls', { accelerator })
+}
+
 /** 停止录屏并等待封装完成，返回 MP4 路径 */
-export function stopRegionRecord(): Promise<RecordOutcome> {
+export function stopRegionRecord(): Promise<RecordOutcome | null> {
   return invoke('stop_region_record')
 }
 

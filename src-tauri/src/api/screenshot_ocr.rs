@@ -37,16 +37,8 @@ fn validate_path(path: &Path, roots: &[PathBuf]) -> Result<PathBuf, String> {
 #[tauri::command]
 pub async fn screenshot_ocr(app: tauri::AppHandle, path: String) -> Result<OcrResult, String> {
   let roots = vec![
-    app
-      .path()
-      .picture_dir()
-      .map_err(|_| "unreadable")?
-      .join("jedi"),
-    app
-      .path()
-      .app_data_dir()
-      .map_err(|_| "unreadable")?
-      .join("screenshots"),
+    super::screenshot::gallery_dir(&app).map_err(|_| "unreadable")?,
+    super::screenshot::legacy_gallery_dir(&app).map_err(|_| "unreadable")?,
   ];
   let models = resolve_model_paths(&app)?;
   tauri::async_runtime::spawn_blocking(move || {

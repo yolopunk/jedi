@@ -9,7 +9,7 @@
     "安装方式：Scoop 不跑 NSIS 安装器，而是用 7-Zip 把安装器里打包的程序文件直接解到 $dir——",
     "因此是便携版：不写注册表、不建卸载项、Post-install 才由 Scoop 生成 shim 和开始菜单快捷方式。"
   ],
-  "version": "0.11.1",
+  "version": "0.12.0",
   "description": "Local-first developer toolbox: hosts manager, knowledge wallpapers, podcasts, screenshot tool and AI chat.",
   "homepage": "https://github.com/yolopunk/jedi",
   "license": "MIT",
@@ -23,8 +23,8 @@
   ],
   "architecture": {
     "64bit": {
-      "url": "https://github.com/yolopunk/jedi/releases/download/v0.11.1/Jedi_0.11.1_x64-setup.exe",
-      "hash": "sha256:42ff465ca38745fcc30e6033312a4869d1f23a1fd1845d686b5342d80810ed5e"
+      "url": "https://github.com/yolopunk/jedi/releases/download/v0.12.0/Jedi_0.12.0_x64-setup.exe",
+      "hash": "sha256:034851ed18f03b529e4af2f9a348576f56734a1949e0e66fd5d54058a6ccc1f9"
     }
   },
   "pre_install": [

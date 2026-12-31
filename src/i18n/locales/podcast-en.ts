@@ -50,6 +50,7 @@ export default {
   opmlFile: 'Select OPML File',
   cancel: 'Cancel',
   import: 'Import',
+  emptyNotes: 'No show notes are available for this episode.',
   showNotes: 'Show Notes',
   episodesCount: '{count} Episodes',
   selectOpml: 'Select an OPML file to import your subscriptions.',

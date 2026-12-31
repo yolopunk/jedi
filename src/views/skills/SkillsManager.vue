@@ -4,7 +4,7 @@
     <div class="skills-header">
       <div class="header-logo">
         <v-icon :icon="mdiTools" size="18" aria-hidden="true" />
-        <span class="header-title">{{ $t('sidebar.skills') }}</span>
+        <span class="page-heading header-title">{{ $t('sidebar.skills') }}</span>
       </div>
       <span class="header-count">
         {{ $t('skills.enabledCount', { count: toolsStore.enabledCount + skillsStore.enabledCount }) }}
@@ -44,7 +44,7 @@ const toolsStore = useToolsStore()
   gap: 10px;
   flex-shrink: 0;
   min-height: 60px;
-  padding: 12px 24px;
+  padding: 12px var(--page-gutter);
   background: var(--bg);
   border-bottom: 1px solid var(--border);
 }

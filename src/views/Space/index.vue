@@ -7,7 +7,7 @@
           <v-icon :icon="mdiFolderOutline" size="26" />
         </span>
         <div>
-          <h1>{{ projectName || t('desktop.home.space.unbound') }}</h1>
+          <h1 class="page-heading">{{ projectName || t('desktop.home.space.unbound') }}</h1>
           <small>{{ t('desktop.home.space.local') }}</small>
         </div>
       </div>
@@ -128,7 +128,6 @@ import {
   mdiFolderOutline,
   mdiPlus,
   mdiRobotOutline,
-  mdiShieldCheckOutline,
 } from '@mdi/js'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -152,6 +151,7 @@ import {
   runTime,
 } from '@/components/personal/activity'
 import PersonalItemRow from '@/components/personal/PersonalItemRow.vue'
+import { RUN_ICONS, RUN_TONES } from '@/components/personal/runStatus'
 import { useAgentsStore } from '@/stores/agents'
 
 // 空间页（Space 设计稿）：绑定一个真实目录作为项目工作区。
@@ -287,17 +287,6 @@ interface ActivityItem {
   open: () => void
 }
 
-const RUN_TONES: Record<Run['status'], ActivityItem['tone']> = {
-  queued: 'muted',
-  running: 'blue',
-  completed: 'ok',
-  failed: 'warn',
-  stopped: 'muted',
-  skipped: 'muted',
-  interrupted: 'warn',
-  pending: 'warn',
-}
-
 const RUN_LIMIT = 4
 const plans = ref<PlanView[]>([])
 const runs = ref<Run[]>([])
@@ -359,7 +348,7 @@ function planItem(plan: PlanView): ActivityItem {
 function runItem(run: Run): ActivityItem {
   return {
     key: `run-${run.id}`,
-    icon: mdiShieldCheckOutline,
+    icon: RUN_ICONS[run.status],
     title: run.name,
     detail: t(`desktop.home.resume.run.${run.status}`),
     meta: itemMeta(runTime(run)),

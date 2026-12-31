@@ -5,7 +5,7 @@
       <small>{{ t('desktop.settings.general.subtitle') }}</small>
     </header>
 
-    <div class="tabs" role="tablist" :aria-label="t('desktop.settings.sections.general')">
+    <div class="tabs" role="tablist" @keydown="navigateTabs" :aria-label="t('desktop.settings.sections.general')">
       <button
         v-for="tab in tabs"
         :key="tab.value"
@@ -14,6 +14,7 @@
         class="tab"
         :class="{ selected: activeTab === tab.value }"
         :aria-selected="activeTab === tab.value"
+        :tabindex="activeTab === tab.value ? 0 : -1"
         @click="activeTab = tab.value"
       >
         {{ tab.label }}
@@ -134,7 +135,7 @@
         </div>
         <div class="item">
           <span class="grow">
-            <b>{{ t('desktop.settings.general.checkUpdate') }}</b>
+            <b>{{ t('desktop.settings.general.checkUpdate') }} <AppVersion /></b>
             <small v-if="hasUpdate && !isScoopInstall">
               {{ t('desktop.settings.general.updateAvailable', { version: updateInfo?.version }) }}
             </small>
@@ -376,6 +377,8 @@ import {
 } from '@/api/app'
 import { getHostsPath } from '@/api/hosts'
 import { getCurrentWallpaper, getWallpapers, showInFolder } from '@/api/wallpaper'
+import AppVersion from '@/components/common/AppVersion.vue'
+import { navigateTabs } from '@/components/common/tabNavigation'
 import UpdateDialog from '@/components/dialogs/UpdateDialog.vue'
 import { acceleratorFromEvent, useScreenshotHotkey } from '@/composables/useScreenshotHotkey'
 import { useStorage } from '@/composables/useStorage'

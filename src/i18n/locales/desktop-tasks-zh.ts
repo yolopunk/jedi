@@ -122,6 +122,7 @@ export default {
     scheduled: '定时',
   },
   action: {
+    more: '{name} 的更多操作',
     run: '立即运行',
     pause: '暂停',
     resume: '恢复',

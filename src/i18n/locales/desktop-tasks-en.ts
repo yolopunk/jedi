@@ -125,6 +125,7 @@ export default {
     scheduled: 'Scheduled',
   },
   action: {
+    more: 'More actions for {name}',
     run: 'Run now',
     pause: 'Pause',
     resume: 'Resume',

@@ -1,7 +1,7 @@
 <template>
   <div class="search-page">
     <header class="page-head">
-      <h1>{{ t('desktop.home.search.title') }}</h1>
+      <h1 class="page-heading">{{ t('desktop.home.search.title') }}</h1>
     </header>
 
     <div class="search-box" role="search">
@@ -32,11 +32,10 @@
         :tone="item.tone"
         @open="item.open()"
       />
-      <p v-if="!visibleItems.length" class="result-empty">
-        {{ query.trim()
-          ? t('desktop.home.search.empty')
-          : t('desktop.home.search.recentEmpty') }}
-      </p>
+      <EmptyResult
+        v-if="loaded && !visibleItems.length && !loadError"
+        :message="query.trim() ? t('desktop.home.search.empty') : t('desktop.home.search.recentEmpty')"
+      />
     </div>
 
     <p v-if="loadError" class="result-error">{{ loadError }}</p>
@@ -44,12 +43,13 @@
 </template>
 
 <script setup lang="ts">
-import { mdiChatOutline, mdiClockOutline, mdiMagnify, mdiShieldCheckOutline } from '@mdi/js'
+import { mdiChatOutline, mdiClockOutline, mdiMagnify } from '@mdi/js'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { openTaskCenter, openTaskPlan } from '@/agent/taskInbox'
-import type { PlanView, Run } from '@/api/personalTasks'
+import type { PlanView } from '@/api/personalTasks'
+import EmptyResult from '@/components/common/EmptyResult.vue'
 import {
   formatItemTime,
   loadTaskActivity,
@@ -60,6 +60,7 @@ import {
   sessionTime,
 } from '@/components/personal/activity'
 import PersonalItemRow from '@/components/personal/PersonalItemRow.vue'
+import { RUN_ICONS, RUN_TONES } from '@/components/personal/runStatus'
 import { useAiChatStore } from '@/stores/aiChat'
 
 // 搜索页（Inbox 设计稿）：真实来源只有已存在的会话、自动化计划与任务运行。
@@ -72,11 +73,12 @@ const chat = useAiChatStore()
 const query = ref('')
 const searchInput = ref<HTMLInputElement>()
 
-function clearQuery(event: KeyboardEvent | MouseEvent) {
+function clearQuery(event?: KeyboardEvent | MouseEvent) {
   if (event instanceof KeyboardEvent && event.isComposing) return
   query.value = ''
   searchInput.value?.focus()
 }
+const loaded = ref(false)
 const loadError = ref('')
 
 interface SearchItem {
@@ -89,17 +91,6 @@ interface SearchItem {
   timeValue: number
   haystack: string
   open: () => void
-}
-
-const RUN_TONES: Record<Run['status'], SearchItem['tone']> = {
-  queued: 'muted',
-  running: 'blue',
-  completed: 'ok',
-  failed: 'warn',
-  stopped: 'muted',
-  skipped: 'muted',
-  interrupted: 'warn',
-  pending: 'warn',
 }
 
 function itemMeta(timestamp: number): string {
@@ -166,7 +157,7 @@ async function loadAll(): Promise<void> {
       const timeValue = runTime(run)
       list.push({
         key: `run-${run.id}`,
-        icon: mdiShieldCheckOutline,
+        icon: RUN_ICONS[run.status],
         title: run.name,
         detail: t(`desktop.home.resume.run.${run.status}`),
         meta: itemMeta(timeValue),
@@ -192,7 +183,9 @@ const visibleItems = computed<SearchItem[]>(() => {
 
 onMounted(() => {
   searchInput.value?.focus()
-  void loadAll()
+  void loadAll().finally(() => {
+    loaded.value = true
+  })
 })
 </script>
 
@@ -287,12 +280,6 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   min-width: 0;
-}
-
-.result-empty {
-  margin: 4px 8px;
-  font-size: 13px;
-  color: var(--text-muted);
 }
 
 .result-error {

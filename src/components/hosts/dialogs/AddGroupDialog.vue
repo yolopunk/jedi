@@ -3,9 +3,11 @@
     :model-value="modelValue"
     @update:model-value="$emit('update:modelValue', $event)"
     max-width="520"
-    persistent
+    :persistent="fetching"
+    :aria-label="$t('hosts.dialog.addGroupTitle')"
+    @after-enter="nameInput?.focus()"
   >
-    <v-card class="model-settings-card">
+    <v-card class="model-settings-card group-dialog">
       <!-- Header -->
       <div class="card-header">
         <div class="header-brand">
@@ -32,19 +34,17 @@
       <!-- Content -->
       <div class="card-body">
         <div class="form-group">
-          <label class="form-label">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
-              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" stroke="currentColor" stroke-width="2"/>
-              <circle cx="12" cy="7" r="4" stroke="currentColor" stroke-width="2"/>
-            </svg>
+          <label for="group-name" class="form-label">
             {{ $t('hosts.dialog.groupNameLabel') }}
           </label>
-          <div class="input-wrapper">
-            <span class="input-prefix">NAME</span>
+          <div class="group-field">
             <input
+              ref="nameInput"
+              id="group-name"
               v-model="groupName"
+              :disabled="fetching"
               type="text"
-              class="form-input with-prefix"
+              class="form-input"
               :placeholder="$t('hosts.dialog.groupNamePlaceholder')"
               @keyup.enter="confirmAdd"
             />
@@ -53,22 +53,20 @@
 
         <!-- 数据源类型 -->
         <div class="form-group">
-          <label class="form-label">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
-              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" stroke="currentColor" stroke-width="2"/>
-              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" stroke="currentColor" stroke-width="2"/>
-            </svg>
+          <span class="form-label">
             {{ $t('hosts.dialog.sourceType') }}
-          </label>
-          <div class="source-type-row" role="tablist">
+          </span>
+          <div class="source-type-row" role="tablist" :aria-label="$t('hosts.dialog.sourceType')" @keydown="navigateTabs">
             <button
               v-for="opt in sourceTypeOptions"
               :key="opt.value"
               type="button"
               class="source-type-btn"
+              :disabled="fetching"
               :class="{ active: sourceType === opt.value }"
               role="tab"
               :aria-selected="sourceType === opt.value"
+              :tabindex="sourceType === opt.value ? 0 : -1"
               @click="sourceType = opt.value"
             >
               {{ opt.label }}
@@ -79,19 +77,16 @@
         <!-- 远程 URL 数据源（裸 v-if：与其他对话框一致；此前的 expand-transition
              是无关变量，真正根因是下方 hint 的 i18n 花括号插值错误） -->
         <div v-if="sourceType === 'url'" class="form-group">
-          <label class="form-label">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
-              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" stroke="currentColor" stroke-width="2"/>
-              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" stroke="currentColor" stroke-width="2"/>
-            </svg>
+          <label for="group-url" class="form-label">
             {{ $t('hosts.dialog.remoteUrlLabel') }}
           </label>
-          <div class="input-wrapper">
-            <span class="input-prefix">URL</span>
+          <div class="group-field">
             <input
+              id="group-url"
               v-model="remoteUrl"
+              :disabled="fetching"
               type="text"
-              class="form-input with-prefix"
+              class="form-input"
               :placeholder="$t('hosts.dialog.remoteUrlPlaceholder')"
               @keyup.enter="confirmAdd"
             />
@@ -101,14 +96,11 @@
 
         <!-- 手动输入数据源 -->
         <div v-if="sourceType === 'manual'" class="form-group">
-          <label class="form-label">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" stroke="currentColor" stroke-width="1.5"/>
-              <polyline points="14 2 14 8 20 8" stroke="currentColor" stroke-width="1.5"/>
-            </svg>
+          <label for="group-hosts" class="form-label">
             {{ $t('hosts.dialog.hostsContentLabel') }}
           </label>
           <textarea
+            id="group-hosts"
             v-model="hostsContent"
             class="form-textarea"
             rows="4"
@@ -125,8 +117,8 @@
         <button type="button" class="console-btn" @click="closeDialog">
           <span class="btn-text">{{ $t('common.cancel') }}</span>
         </button>
-        <button type="button" class="console-btn primary" @click="confirmAdd">
-          <span class="btn-text">{{ $t('hosts.groups.add') }}</span>
+        <button type="button" class="console-btn primary" :disabled="fetching" :aria-busy="fetching" @click="confirmAdd">
+          <span class="btn-text">{{ fetching ? $t('common.loading') : $t('hosts.groups.add') }}</span>
         </button>
       </div>
     </v-card>
@@ -137,6 +129,7 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { fetchRemoteConfig } from '@/api/hosts'
+import { navigateTabs } from '@/components/common/tabNavigation'
 import type { HostEntry } from '@/types/hosts'
 
 const { t } = useI18n()
@@ -158,6 +151,7 @@ const emit = defineEmits<{
 
 type SourceType = 'manual' | 'url'
 
+const nameInput = ref<HTMLInputElement>()
 const groupName = ref('')
 const sourceType = ref<SourceType>('manual')
 const remoteUrl = ref('')
@@ -178,7 +172,12 @@ const remoteFormatHint = computed(
   () => `${t('hosts.dialog.remoteToggleHint')} ${REMOTE_FORMAT_EXAMPLE}`
 )
 
+const fetching = ref(false)
+let requestId = 0
+
 function closeDialog() {
+  requestId++
+  fetching.value = false
   emit('update:modelValue', false)
   resetForm()
 }
@@ -196,6 +195,7 @@ function errorMessage(error: unknown): string {
 }
 
 async function confirmAdd() {
+  if (fetching.value) return
   if (!groupName.value) {
     emit('error', t('hosts.validation.groupNameRequired'))
     return
@@ -206,8 +206,11 @@ async function confirmAdd() {
       emit('error', t('hosts.dialog.remoteUrlRequired'))
       return
     }
+    const id = ++requestId
+    fetching.value = true
     try {
       const result = await fetchRemoteConfig(remoteUrl.value)
+      if (id !== requestId) return
       if (!Array.isArray(result)) {
         emit('error', t('hosts.dialog.remoteInvalid'))
         return
@@ -228,7 +231,10 @@ async function confirmAdd() {
         emit('error', t('hosts.dialog.remoteGroupNotFound'))
       }
     } catch (error) {
+      if (id !== requestId) return
       emit('error', t('hosts.dialog.remoteFetchFailed', { message: errorMessage(error) }))
+    } finally {
+      if (id === requestId) fetching.value = false
     }
   } else {
     const parsedLines = hostsContent.value
@@ -274,7 +280,7 @@ async function confirmAdd() {
   background: var(--bg-terminal) !important;
   border-radius: 16px !important;
   overflow: hidden;
-  max-height: 85vh;
+  max-height: calc(100dvh - 48px);
   display: flex;
   flex-direction: column;
 }
@@ -343,10 +349,10 @@ async function confirmAdd() {
 .card-body {
   flex: 1;
   overflow-y: auto;
-  padding: 20px;
+  padding: 14px 20px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 
 .form-group {
@@ -356,94 +362,46 @@ async function confirmAdd() {
 }
 
 .form-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 1px;
-  color: rgb(var(--text-rgb) / 0.5);
-  text-transform: uppercase;
-}
-
-.form-label svg {
-  color: var(--success);
-}
-
-.input-wrapper {
-  display: flex;
-  align-items: center;
-  background: rgb(var(--accent-rgb) / 0.03);
-  border: 1px solid rgb(var(--accent-rgb) / 0.12);
-  border-radius: 10px;
-  overflow: hidden;
-  transition: border-color 0.15s;
-}
-
-.input-wrapper:focus-within {
-  border-color: rgb(var(--accent-rgb) / 0.4);
-  box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 0.1);
-}
-
-.input-prefix {
-  padding: 12px 14px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 1px;
-  color: rgb(var(--accent-rgb) / 0.6);
-  background: rgb(var(--accent-rgb) / 0.05);
-  border-right: 1px solid rgb(var(--accent-rgb) / 0.12);
-  min-width: 64px;
-  text-align: center;
-}
-
-.form-input {
-  flex: 1;
-  padding: 12px 14px;
-  background: transparent;
-  border: none;
-  outline: none;
   color: var(--text);
-  font-family: 'JetBrains Mono', monospace;
   font-size: 13px;
+  font-weight: 550;
 }
 
-.form-input::placeholder {
-  color: rgb(var(--text-rgb) / 0.2);
-}
+.group-field { display: flex; }
 
-.form-input.with-prefix {
-  padding-left: 12px;
-}
-
-.form-textarea {
+.group-dialog .form-input,
+.group-dialog .form-textarea {
   width: 100%;
-  padding: 12px 14px;
-  background: rgb(var(--accent-rgb) / 0.03);
-  border: 1px solid rgb(var(--accent-rgb) / 0.12);
-  border-radius: 10px;
-  color: var(--text);
-  font-family: 'JetBrains Mono', monospace;
+  padding: 8px 11px;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
   font-size: 13px;
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.group-dialog .form-textarea {
+  min-height: 80px;
+  font-family: var(--jedi-font-mono);
   resize: vertical;
+}
+
+.group-dialog :is(.form-input, .form-textarea):focus {
   outline: none;
-  transition: border-color 0.15s;
-  box-sizing: border-box;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.16);
 }
 
-.form-textarea:focus {
-  border-color: rgb(var(--accent-rgb) / 0.4);
-  box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 0.1);
-}
-
-.form-textarea::placeholder {
-  color: rgb(var(--text-rgb) / 0.2);
+.group-dialog :is(.form-input, .form-textarea)::placeholder {
+  color: var(--text-subtle);
+  opacity: 1;
 }
 
 .input-hint {
-  font-size: 11px;
-  color: rgb(var(--text-rgb) / 0.3);
-  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 
 .source-type-row {
@@ -461,8 +419,8 @@ async function confirmAdd() {
   padding: 0 10px;
   font-size: 12px;
   font-weight: 500;
-  font-family: 'JetBrains Mono', monospace;
-  color: rgb(var(--text-rgb) / 0.55);
+  font-family: var(--jedi-font-ui);
+  color: var(--text-muted);
   background: transparent;
   border: 1px solid transparent;
   border-radius: 7px;

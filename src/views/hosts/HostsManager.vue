@@ -3,10 +3,10 @@
     <!-- 页头（Hosts 稿：标题 + 全局开关 + 检查冲突） -->
     <header class="hosts-head">
       <div class="head-titles">
-        <h1 class="head-title">{{ t('desktop.hosts.title') }}</h1>
+        <h1 class="page-heading head-title">{{ t('desktop.hosts.title') }}</h1>
         <small class="head-subtitle">{{ t('desktop.hosts.subtitle') }}</small>
       </div>
-      <div class="head-actions">
+      <div class="head-actions page-toolbar">
         <span class="global-switch">
           <span class="switch-label">{{ t('desktop.hosts.globalSwitch.label') }}</span>
           <button
@@ -549,7 +549,7 @@ onMounted(loadSystemHosts)
   flex-wrap: wrap;
   flex-shrink: 0;
   min-height: 60px;
-  padding: 12px 24px;
+  padding: 12px var(--page-gutter);
   background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
@@ -688,7 +688,7 @@ onMounted(loadSystemHosts)
 }
 
 .side-panel {
-  flex: 0 1 240px;
+  flex: 0 1 clamp(180px, 17vw, 224px);
   min-width: 170px;
   position: sticky;
   top: 0;

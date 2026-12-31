@@ -92,10 +92,13 @@
       </div>
 
       <!-- Empty -->
-      <div v-else-if="!filteredItems.length" class="hosts-state empty">
-        <v-icon :icon="mdiServerNetworkOff" size="32" aria-hidden="true" />
-        <span>{{ filterActive ? t('desktop.hosts.entries.emptyFiltered') : t('desktop.hosts.entries.emptyGroup') }}</span>
-      </div>
+      <EmptyResult
+        v-else-if="!filteredItems.length"
+        :icon="filterActive ? mdiMagnify : mdiServerNetworkOff"
+        :message="filterActive ? t('desktop.hosts.entries.emptyFiltered') : t('desktop.hosts.entries.emptyGroup')"
+        :action="filterActive ? t('common.clearFilters') : undefined"
+        @reset="searchModel = ''"
+      />
 
       <!-- 无限滚动哨兵：进入可视区即续载下一页 -->
       <div ref="sentinelRef" class="load-sentinel" aria-hidden="true"></div>
@@ -120,6 +123,7 @@
 import { mdiLockOutline, mdiMagnify, mdiPencilOutline, mdiServerNetworkOff } from '@mdi/js'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import EmptyResult from '@/components/common/EmptyResult.vue'
 import type { Group, HostEntry } from '@/types/hosts'
 import { getHostsAsItems, openDomainLink } from '@/utils/hostsUtils'
 
@@ -372,7 +376,8 @@ onUnmounted(() => {
   color: var(--text-subtle);
 }
 
-.search-input:focus {
+.search-field .search-input:focus {
+  outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 0.18);
 }
@@ -572,10 +577,6 @@ onUnmounted(() => {
   padding: 56px 16px;
   color: var(--text-subtle);
   font-size: 13px;
-}
-
-.hosts-state.empty .v-icon {
-  opacity: 0.6;
 }
 
 /* 无限滚动哨兵：仅用于观察，不占视觉空间 */

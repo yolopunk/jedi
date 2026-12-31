@@ -536,6 +536,7 @@ export default {
     },
   },
   common: {
+    clearFilters: 'Clear filters',
     confirm: 'Confirm',
     cancel: 'Cancel',
     save: 'Save',

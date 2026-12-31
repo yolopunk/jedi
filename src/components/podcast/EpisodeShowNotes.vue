@@ -13,7 +13,7 @@
     <v-expand-transition>
       <div v-show="expanded || !collapsible">
         <div 
-          class="show-notes-content text-body-1" 
+          class="show-notes-content"
           v-html="formattedContent"
           @click="handleClick"
         ></div>
@@ -104,7 +104,15 @@ function handleClick(event: MouseEvent) {
 </script>
 
 <style>
+.show-notes-content :is(pre, table) {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.show-notes-content > :first-child { margin-top: 0; }
 .show-notes-content {
+  font-size: 15px;
+  overflow-wrap: anywhere;
   line-height: 1.8;
   color: rgb(var(--text-rgb) / 0.9);
 }
@@ -151,7 +159,7 @@ function handleClick(event: MouseEvent) {
 }
 
 /* Timestamp styling */
-.timestamp-link {
+.show-notes-content .timestamp-link {
     display: inline-block;
     padding: 0 4px;
     margin: 0 2px;
@@ -159,11 +167,11 @@ function handleClick(event: MouseEvent) {
     transition: all 0.2s;
     background: rgba(var(--v-theme-primary), 0.1);
 }
-.timestamp-link:hover {
+.show-notes-content .timestamp-link:hover {
     background: rgba(var(--v-theme-primary), 0.2);
     transform: translateY(-1px);
 }
-.cursor-pointer {
+.show-notes-content .cursor-pointer {
     cursor: pointer;
 }
 </style>

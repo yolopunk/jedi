@@ -11,7 +11,7 @@
       </button>
     </header>
 
-    <div class="tabs" role="tablist" :aria-label="t('desktop.settings.sections.agents')">
+    <div class="tabs" role="tablist" @keydown="navigateTabs" :aria-label="t('desktop.settings.sections.agents')">
       <button
         v-for="tab in tabs"
         :key="tab.value"
@@ -20,6 +20,7 @@
         class="tab"
         :class="{ selected: activeTab === tab.value }"
         :aria-selected="activeTab === tab.value"
+        :tabindex="activeTab === tab.value ? 0 : -1"
         @click="activeTab = tab.value"
       >
         {{ tab.label }}
@@ -242,6 +243,7 @@ import {
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { EngineDescriptor } from '@/agent/hub/types'
+import { navigateTabs } from '@/components/common/tabNavigation'
 import { useTwoStepConfirm } from '@/composables/useTwoStepConfirm'
 import { useAgentHubStore } from '@/stores/agentHub'
 import { useAssistantPrefsStore } from '@/stores/assistantPrefs'

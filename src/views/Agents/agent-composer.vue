@@ -661,6 +661,12 @@ function openScheduleDraft(): void {
 .schedule-open { flex-shrink: 0; min-height: 24px; padding: 2px 9px; font-size: 11px; }
 .composer-state { display: flex; align-items: baseline; gap: 5px; margin: 8px 0 0; color: var(--text-muted); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 .composer-state .v-icon { flex-shrink: 0; }
+@media (max-height: 740px) {
+  .composer { padding: 6px var(--page-gutter) 10px; }
+  .composer-box { padding: 8px 10px; border-radius: 12px; }
+  .composer-box textarea { height: 54px; min-height: 54px; }
+  .recipient-row, .delegation-row { margin-bottom: 4px; }
+}
 @media (max-width: 700px) {
   .composer { padding: 10px 14px 12px; }
   .recipient-row p { flex-basis: 100%; }

@@ -7,17 +7,27 @@
     @dblclick="onDragDoubleClick"
   >
     <div class="header-left" :class="{ 'header-left--mac': isMac() }">
-      <!-- rail 收起（或小窗抽屉关闭）时在标题栏提供展开入口 -->
       <button
-        v-if="sidebarHidden"
+        v-if="showSidebarToggle"
         type="button"
-        class="header-action-btn expand-btn"
-        :aria-label="$t('desktop.shell.header.expandNav')"
-        :title="$t('desktop.shell.header.expandNav')"
+        class="sidebar-toggle"
+        :aria-expanded="sidebarOpen"
+        :aria-label="$t(sidebarOpen ? 'sidebar.collapse' : 'sidebar.expand')"
+        :title="$t(sidebarOpen ? 'sidebar.collapse' : 'sidebar.expand')"
         @click="$emit('toggle-sidebar')"
       >
-        <v-icon :icon="mdiPageLayoutSidebarLeft" size="16" />
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="3.5" width="20" height="17" rx="3.5" />
+          <path d="M9 4v16" />
+          <path v-if="sidebarOpen" d="M5.5 7v10" stroke-width="3.5" opacity=".25" />
+          <path :d="sidebarOpen ? 'M17 9l-3 3 3 3' : 'M14 9l3 3-3 3'" />
+        </svg>
       </button>
+      <div class="window-brand" data-tauri-drag-region>
+        <img :src="logoSrc" alt="" width="22" height="22" />
+        <strong>{{ $t('desktop.shell.brand') }}</strong>
+        <AppVersion v-if="showSidebarToggle" />
+      </div>
     </div>
 
     <div class="header-center" />
@@ -150,7 +160,6 @@ import {
   mdiCog,
   mdiCropFree,
   mdiDownloadCircle,
-  mdiPageLayoutSidebarLeft,
   mdiWindowMaximize,
   mdiWindowMinimize,
   mdiWindowRestore,
@@ -160,15 +169,16 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { openAsk, pendingAsk } from '@/agent/desktopAsk'
 import { isScoopInstall as detectScoopInstall } from '@/api/app'
+import AppVersion from '@/components/common/AppVersion.vue'
 import UpdateDialog from '@/components/dialogs/UpdateDialog.vue'
 import { useStorage } from '@/composables/useStorage'
-import { useThemeToggle } from '@/composables/useTheme'
+import { useTheme, useThemeToggle } from '@/composables/useTheme'
 import { useUpdate } from '@/composables/useUpdate'
 import { isMac, SHOW_WINDOW_CONTROLS } from '@/utils/platform'
 
 defineProps<{
-  /** rail 已收起/隐藏时在标题栏左侧显示展开按钮。 */
-  sidebarHidden?: boolean
+  showSidebarToggle: boolean
+  sidebarOpen: boolean
 }>()
 
 defineEmits<{
@@ -188,6 +198,14 @@ const isScoopInstall = ref(false)
 onMounted(async () => {
   isScoopInstall.value = await detectScoopInstall().catch(() => false)
 })
+
+// 使用透明品牌标记，与侧栏底色融为一体（深浅色各一份）。
+const { isDark } = useTheme()
+const logoSrc = computed(() =>
+  isDark.value
+    ? '/branding/jedi-mark-white.svg?v=jedi-koala-20261003'
+    : '/branding/jedi-mark.svg?v=jedi-koala-20261003'
+)
 
 const { themeIcon, themeTooltip, toggleTheme } = useThemeToggle()
 const {
@@ -374,11 +392,61 @@ const handleClose = async () => {
 }
 
 .header-left--mac {
-  min-width: 78px;
+  padding-left: 78px;
 }
 
-.expand-btn {
-  color: rgba(var(--v-theme-on-surface), 0.68);
+.sidebar-toggle {
+  -webkit-app-region: no-drag;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  width: 34px;
+  border-radius: 5px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.window-brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 6px;
+  padding-left: 12px;
+  height: 16px;
+  border-left: 1px solid var(--border);
+  color: var(--text);
+  font-size: 15px;
+  letter-spacing: -0.4px;
+}
+
+.window-brand > * {
+  pointer-events: none;
+}
+
+.window-brand .app-version {
+  margin-left: 2px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgb(var(--text-rgb) / 0.055);
+  font-size: 11px;
+  line-height: 15px;
+  letter-spacing: 0;
+}
+
+@media (max-width: 560px) {
+  .window-brand {
+    display: none;
+  }
+}
+
+.sidebar-toggle:hover {
+  background: rgb(var(--text-rgb) / 0.06);
+  color: var(--text);
+}
+
+.sidebar-toggle:focus-visible {
+  outline: 2px solid var(--accent);
 }
 
 .header-center {
@@ -396,9 +464,6 @@ const handleClose = async () => {
   gap: 2px;
   height: 26px;
   padding: 1px 4px;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
-  border-radius: 6px;
-  background: rgba(var(--v-theme-surface), 0.62);
   -webkit-app-region: no-drag;
 }
 

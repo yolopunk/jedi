@@ -18,6 +18,8 @@
           <span class="label-text">{{ t('desktop.hosts.entry.domainLabel') }}</span>
           <input
             v-model="domain"
+            :aria-invalid="!!domain.trim() && (!domainValid || duplicateDomain)"
+            :aria-describedby="errorMessage ? 'host-entry-error' : undefined"
             type="text"
             class="editor-input mono-input"
             :placeholder="domainPlaceholder"
@@ -30,6 +32,8 @@
           <span class="label-text">{{ t('desktop.hosts.entry.ipLabel') }}</span>
           <input
             v-model="ip"
+            :aria-invalid="!!ip.trim() && !ipValid"
+            :aria-describedby="errorMessage ? 'host-entry-error' : undefined"
             type="text"
             class="editor-input mono-input"
             :placeholder="ipPlaceholder"
@@ -43,7 +47,7 @@
           <span>{{ t('desktop.hosts.entry.enableLabel') }}</span>
         </label>
 
-        <p v-if="errorMessage" class="form-error" role="alert">{{ errorMessage }}</p>
+        <p v-if="errorMessage" id="host-entry-error" class="form-error" role="alert">{{ errorMessage }}</p>
 
         <div class="form-keyline">
           <button v-if="isEdit" type="button" class="ghost-btn" @click="requestRemove">
@@ -295,9 +299,16 @@ function confirmRemove() {
   transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
 }
 
-.editor-input:focus {
+.editor-form .editor-input:focus {
+  outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 0.18);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.16);
+}
+.editor-form .editor-input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.editor-form .editor-input[aria-invalid="true"]:focus {
+  box-shadow: 0 0 0 3px rgb(var(--danger-rgb) / 0.14);
 }
 
 .mono-input {

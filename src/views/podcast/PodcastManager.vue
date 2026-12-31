@@ -14,11 +14,8 @@
           >
             <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 5L3 12 10 19M3 12H21" /></svg>
           </button>
-          <span v-else class="pod-glyph" aria-hidden="true">
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10V14M7 6V18M12 3V21M17 7V17M22 10V14" /></svg>
-          </span>
           <div class="pod-heading">
-            <h1>{{ headingTitle }}</h1>
+            <h1 class="page-heading">{{ headingTitle }}</h1>
             <small v-if="localView === 'library'">{{ $t('desktop.pod.subtitle') }} · {{ $t('desktop.pod.showCount', { n: subscriptions.length }) }}</small>
             <small v-else-if="localView === 'detail'">{{ currentSub?.author || currentSub?.owner_name || '' }}</small>
             <small v-else-if="localView === 'player'">{{ $t('desktop.pod.nowPlayingSub') }}</small>
@@ -26,7 +23,7 @@
           </div>
         </div>
 
-        <div v-if="localView === 'library'" class="pod-head-actions">
+        <div v-if="localView === 'library'" class="pod-head-actions page-toolbar">
           <div class="input-wrapper search-box">
             <svg class="search-icon" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M15 15L21 21" /></svg>
             <input
@@ -110,6 +107,7 @@
             :loading="loading"
             :current-playing="currentPlaying"
             :current-playing-sub-url="currentPlayingSubUrl"
+            @clear="searchQuery = ''"
             @select="selectShow"
             @add="openAddDialog"
           />
@@ -125,7 +123,7 @@
           <!-- 单集 tab 区（设计稿 tabs：最新节目 / 稍后听 / 播放历史 + 今日摘要入口） -->
           <div class="list-zone">
             <div class="list-head">
-              <div class="tabs" role="tablist" :aria-label="$t('desktop.pod.title')">
+              <div class="tabs" role="tablist" @keydown="navigateTabs" :aria-label="$t('desktop.pod.title')">
                 <button
                   v-for="tabDef in HOME_TABS"
                   :key="tabDef.value"
@@ -134,6 +132,7 @@
                   class="tab"
                   :class="{ selected: homeTab === tabDef.value }"
                   :aria-selected="homeTab === tabDef.value"
+                  :tabindex="homeTab === tabDef.value ? 0 : -1"
                   @click="homeTab = tabDef.value"
                 >
                   {{ $t(tabDef.label) }}
@@ -161,6 +160,7 @@
                 :title="item.showName"
                 @click="openHomeEpisode(item)"
                 @keydown.enter="rowEnter($event, () => openHomeEpisode(item))"
+                @keydown.space="rowEnter($event, () => openHomeEpisode(item))"
               >
                 <span class="row-cover">
                   <img v-if="item.episode.image_url" :src="item.episode.image_url" alt="" loading="lazy" />
@@ -256,7 +256,7 @@
     <v-dialog
       v-model="showShowNotesDialog"
       fullscreen
-      persistent
+      :aria-label="$t('podcast.showNotes')"
       class="show-notes-dialog"
       transition="dialog-bottom-transition"
     >
@@ -264,16 +264,9 @@
         v-if="currentShowNotesEpisode"
         class="position-relative d-flex flex-column fill-height w-100 overflow-hidden show-notes-container"
       >
-        <!-- Fixed Top Bar -->
-        <div class="notes-header-bar position-absolute top-0 right-0 w-100 d-flex justify-end pa-4" style="z-index: 20;">
-          <button class="pod-btn outline notes-close" @click="showShowNotesDialog = false">
-            ✕
-          </button>
-        </div>
-
         <!-- Header Area -->
         <div class="notes-header flex-shrink-0 position-relative" style="z-index: 10;">
-          <div class="d-flex align-end px-6 pt-12 pb-4 notes-header-content">
+          <div class="notes-header-content">
             <div class="notes-cover mr-4 flex-shrink-0">
               <img
                 v-if="currentShowNotesEpisode.image_url || currentSub?.image_url"
@@ -284,7 +277,7 @@
               <span v-else class="notes-cover-fallback" aria-hidden="true">📻</span>
             </div>
 
-            <div class="flex-grow-1 pb-1">
+            <div class="notes-info">
               <h2 class="notes-title">{{ currentShowNotesEpisode.title }}</h2>
 
               <div class="notes-meta">
@@ -295,17 +288,14 @@
                 <span class="meta-duration mono">{{ currentShowNotesEpisode.duration }}</span>
               </div>
 
-              <div class="d-flex align-center mt-3">
-                <button class="pod-btn outline" @click="showShowNotesDialog = false">
-                  {{ $t('common.back') }}
-                </button>
-                <button class="pod-btn primary ml-2" @click="playFromList(currentShowNotesEpisode)">
+              <div class="notes-actions">
+                <button type="button" class="pod-btn primary" @click="playFromList(currentShowNotesEpisode)">
                   <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L20 12 6 20Z" /></svg>
                   <span>{{ $t('podcast.play') }}</span>
                 </button>
                 <!-- 单集问答入口：用户明确点击才带走真实标题与简介；没有简介时不可用 -->
                 <button
-                  class="pod-btn outline ml-2"
+                  class="pod-btn outline"
                   :disabled="!notesDescription"
                   :title="notesDescription ? $t('desktop.pod.askEpisode') : $t('desktop.pod.askNoDescription')"
                   @click="askNotes"
@@ -315,13 +305,17 @@
                 </button>
               </div>
             </div>
+            <button type="button" class="pod-icon-btn notes-close" :aria-label="$t('common.close')" @click="showShowNotesDialog = false">
+              <v-icon :icon="mdiClose" size="18" />
+            </button>
           </div>
         </div>
 
-        <!-- Scrollable Content -->
         <div class="notes-body flex-grow-1 console-scroll" style="z-index: 10;">
           <div class="notes-content px-6 pt-4 pb-10">
-            <EpisodeShowNotes :content="currentShowNotesEpisode.show_notes" />
+            <EpisodeShowNotes v-if="currentShowNotesEpisode.show_notes?.trim()" :content="currentShowNotesEpisode.show_notes" />
+            <p v-else-if="notesDescription" class="notes-summary">{{ notesDescription }}</p>
+            <EmptyResult v-else :message="$t('podcast.emptyNotes')" :icon="mdiTextBoxOutline" />
           </div>
         </div>
       </div>
@@ -332,11 +326,14 @@
 </template>
 
 <script setup lang="ts">
+import { mdiClose, mdiTextBoxOutline } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { openAsk } from '@/agent/desktopAsk'
 import type { PodcastEpisode } from '@/api/podcast'
 import AppNotification from '@/components/common/AppNotification.vue'
+import EmptyResult from '@/components/common/EmptyResult.vue'
+import { navigateTabs } from '@/components/common/tabNavigation'
 import AddSubscriptionDialog from '@/components/podcast/AddSubscriptionDialog.vue'
 import EpisodeShowNotes from '@/components/podcast/EpisodeShowNotes.vue'
 import ImportReportDialog from '@/components/podcast/ImportReportDialog.vue'
@@ -492,6 +489,7 @@ function rowEnter(event: KeyboardEvent, action: () => void) {
 
 // ===== 播放入口：统一走 manager.playEpisode（稳定 ID 链路），并打开播放器视图 =====
 function playFromList(ep: PodcastEpisode) {
+  showShowNotesDialog.value = false
   playEpisode(ep)
   openPlayerView()
 }
@@ -602,7 +600,7 @@ void later.load()
   gap: 12px;
   flex-shrink: 0;
   min-height: 62px;
-  padding: 10px 22px;
+  padding: 12px var(--page-gutter);
   border-bottom: 1px solid var(--border);
   background: var(--bg);
   flex-wrap: wrap;
@@ -613,17 +611,6 @@ void later.load()
   align-items: center;
   gap: 12px;
   min-width: 0;
-}
-
-.pod-glyph {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
-  background: rgb(var(--accent-rgb) / 0.12);
-  color: var(--accent);
-  flex-shrink: 0;
 }
 
 .pod-heading {
@@ -673,9 +660,29 @@ void later.load()
   gap: 8px;
 }
 
-.search-box {
+.pod-head .search-box {
+  gap: 8px;
+  height: var(--toolbar-height);
+  padding: 0 10px;
+  border-radius: var(--toolbar-radius);
   min-width: 150px;
   max-width: 220px;
+}
+
+.pod-head .search-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.16);
+}
+
+.pod-head .search-box .console-input:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.search-box .console-input {
+  height: 100%;
+  min-height: 0;
+  padding: 0;
 }
 
 .search-icon {
@@ -739,7 +746,7 @@ void later.load()
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 12px 22px 0;
+  padding: 12px var(--page-gutter) 0;
   gap: 12px;
   overflow: hidden;
 }
@@ -905,7 +912,7 @@ void later.load()
 /* ===== tab 区（列表区：head + 列表占满剩余空间） ===== */
 .list-zone {
   flex: 1 1 0;
-  min-height: 220px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
@@ -1118,32 +1125,34 @@ void later.load()
 }
 
 /* ===== 节目简介弹层 ===== */
-.notes-header-bar {
-  pointer-events: none;
-}
-
-.notes-header-bar > * {
-  pointer-events: auto;
-}
-
-.notes-close {
-  min-width: 34px;
-  padding: 0 10px;
+.show-notes-container {
+  background: var(--bg);
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .notes-header {
+  max-height: 46vh;
+  overflow-y: auto;
   background: var(--bg-elevated);
   border-bottom: 1px solid var(--border);
 }
 
 .notes-header-content {
-  position: relative;
-  z-index: 1;
+  display: flex;
+  align-items: center;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 22px 24px;
 }
+.notes-info { flex: 1; min-width: 0; }
+.notes-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.notes-close { align-self: flex-start; margin-left: 12px; }
+.notes-summary { white-space: pre-wrap; line-height: 1.8; }
 
 .notes-cover {
-  width: 110px;
-  height: 110px;
+  width: 96px;
+  height: 96px;
   border-radius: 12px;
   overflow: hidden;
   background: var(--bg-elevated-2);

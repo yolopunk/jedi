@@ -2,7 +2,9 @@
   <v-dialog
     :model-value="modelValue"
     max-width="560"
-    persistent
+    :persistent="resolving || submitting"
+    :aria-label="$t('desktop.pod.addTitle')"
+    @after-enter="urlInputRef?.focus()"
     @update:model-value="v => !v && requestClose()"
   >
     <div class="add-sub-sheet">
@@ -25,15 +27,17 @@
 
       <div class="sheet-body">
         <!-- Tabs（Sub.dc.html：RSS 地址 / 导入 OPML） -->
-        <div class="tabs" role="tablist">
+        <div class="tabs" role="tablist" :aria-label="$t('desktop.pod.addTitle')" @keydown="navigateTabs">
           <button
             v-for="opt in modes"
+            :disabled="resolving || submitting"
             :key="opt.value"
             type="button"
             role="tab"
             class="tab"
             :class="{ selected: mode === opt.value }"
             :aria-selected="mode === opt.value"
+            :tabindex="mode === opt.value ? 0 : -1"
             @click="switchMode(opt.value)"
           >
             <svg v-if="opt.value === 'paste'" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M15 15L21 21" /></svg>
@@ -54,6 +58,8 @@
             type="text"
             class="url-input"
             :class="{ 'has-error': urlError }"
+            :aria-invalid="!!urlError"
+            :aria-describedby="statusLine ? 'feed-url-status' : undefined"
             :placeholder="t('podcast.feedUrlPlaceholder')"
             autocomplete="off"
             spellcheck="false"
@@ -63,7 +69,7 @@
           />
 
           <!-- 状态行 -->
-          <div v-if="statusLine" class="status-line" :class="statusKind">
+          <div v-if="statusLine" id="feed-url-status" role="status" class="status-line" :class="statusKind">
             <svg v-if="statusKind === 'ok'" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12L10 18 20 6" /></svg>
             <svg v-else-if="statusKind === 'loading'" aria-hidden="true" class="spinning" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11A8 8 0 1 0 19 16M20 4V11H13" /></svg>
             <svg v-else-if="statusKind === 'error'" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3L22 20H2ZM12 10V14M12 17H12.01" /></svg>
@@ -162,6 +168,7 @@ import {
   type PodcastSubscription,
   resolveSubscription,
 } from '@/api/podcast'
+import { navigateTabs } from '@/components/common/tabNavigation'
 import OpmlExportGuide from '@/components/podcast/OpmlExportGuide.vue'
 
 const props = defineProps<{
@@ -358,7 +365,6 @@ watch(
       if (props.initialUrl) {
         feedUrl.value = props.initialUrl
       }
-      setTimeout(() => urlInputRef.value?.focus(), 50)
     }
   }
 )
@@ -498,12 +504,14 @@ watch(
   transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
 }
 
-.url-input:focus {
+.add-sub-sheet .url-input:focus {
+  outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.16);
 }
 
-.url-input.has-error {
+.add-sub-sheet .url-input.has-error {
+  box-shadow: 0 0 0 3px rgb(var(--danger-rgb) / 0.14);
   border-color: var(--danger);
 }
 

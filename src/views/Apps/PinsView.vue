@@ -2,7 +2,7 @@
   <div class="pins-page">
     <header class="page-head">
       <div class="page-title">
-        <h1>{{ $t('desktop.shell.pins.title') }}</h1>
+        <h1 class="page-heading">{{ $t('desktop.shell.pins.title') }}</h1>
         <small>{{ $t('desktop.shell.pins.subtitle') }}</small>
       </div>
       <RouterLink to="/apps" class="btn btn-primary">
@@ -167,7 +167,7 @@ function onRowKeydown(index: number, event: KeyboardEvent): void {
   max-width: 1170px;
   min-width: 0;
   margin: 0 auto;
-  padding: 6px clamp(18px, 3.4vw, 54px) 28px;
+  padding: 6px var(--page-gutter) 28px;
   overflow-y: auto;
   font-family: var(--jedi-font-ui);
   color: var(--text);

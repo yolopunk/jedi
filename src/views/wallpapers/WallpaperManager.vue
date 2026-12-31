@@ -4,10 +4,10 @@
     <div v-if="activeView === 'gallery'" ref="gallery" class="studio console-scroll">
       <div class="page-head">
         <div class="page-title">
-          <h1>{{ t('desktop.wall.title') }}</h1>
+          <h1 class="page-heading">{{ t('desktop.wall.title') }}</h1>
           <small>{{ t('desktop.wall.subtitle') }}</small>
         </div>
-        <div class="head-actions">
+        <div class="head-actions page-toolbar">
           <button
             class="btn outline"
             :disabled="checkingCurrent"
@@ -137,15 +137,12 @@
         </div>
       </div>
 
-      <div v-else class="empty-state">
-        <div class="empty-icon" aria-hidden="true">◇</div>
-        <p class="empty-title">{{ t('desktop.wall.emptyTitle') }}</p>
-        <p class="empty-hint">{{ t('desktop.wall.emptyHint') }}</p>
-        <button class="btn outline" :disabled="loading" @click="loadWallpapers">
-          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11A8 8 0 1 0 19 16M20 4V11H13" /></svg>
-          <span>{{ loading ? t('desktop.wall.loading') : t('desktop.wall.refresh') }}</span>
-        </button>
-      </div>
+      <EmptyResult
+        v-else
+        :message="t('desktop.wall.emptyTitle')"
+        :action="filtered ? t('common.clearFilters') : t('desktop.wall.refresh')"
+        @reset="resetResults"
+      />
     </div>
 
     <!-- ============ 详情预览（Wall.dc.html） ============ -->
@@ -302,6 +299,7 @@ import {
   type WallpaperItem,
   WallpaperMode,
 } from '@/api/wallpaper'
+import EmptyResult from '@/components/common/EmptyResult.vue'
 
 const ALL_CATEGORY = 'All'
 
@@ -438,6 +436,15 @@ const categories = computed(() => {
 })
 
 const categoryTabs = computed(() => [ALL_CATEGORY, ...categories.value])
+
+const filtered = computed(
+  () => !!searchQuery.value.trim() || selectedCategory.value !== ALL_CATEGORY
+)
+function resetResults() {
+  if (!filtered.value) return loadWallpapers()
+  searchQuery.value = ''
+  selectedCategory.value = ALL_CATEGORY
+}
 
 const filteredWallpapers = computed(() => {
   let result = wallpapers.value
@@ -747,7 +754,7 @@ onUnmounted(() => {
   min-height: 0;
   height: 100%;
   margin: 0 auto;
-  padding: 10px clamp(18px, 3.4vw, 54px) 28px;
+  padding: 10px var(--page-gutter) 28px;
   overflow-y: auto;
 }
 
@@ -1207,33 +1214,6 @@ onUnmounted(() => {
 }
 
 /* ---------- 空状态 ---------- */
-.empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 64px 20px;
-  text-align: center;
-}
-
-.empty-icon {
-  font-size: 28px;
-  color: var(--text-subtle);
-}
-
-.empty-title {
-  margin: 4px 0 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.empty-hint {
-  margin: 0 0 14px;
-  font-size: 13px;
-  color: var(--text-muted);
-}
-
 /* ---------- 详情：全宽预览舞台（设计稿 .panel 预览区） ---------- */
 .wall-stage {
   flex-shrink: 0;

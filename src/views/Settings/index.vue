@@ -8,7 +8,6 @@
       </RouterLink>
       <div class="rail-title">{{ t('desktop.settings.title') }}</div>
 
-      <div class="rail-label">{{ t('desktop.settings.groups.app') }}</div>
       <RouterLink
         v-for="entry in sectionEntries.filter(entry => entry.group === 'app')"
         :key="entry.id"
@@ -64,7 +63,7 @@
           :title="t('desktop.shell.nav.manage')"
           @click="navOpen = false"
         >
-          <v-icon :icon="mdiPageLayoutSidebarLeft" size="15" />
+          {{ $t('desktop.shell.nav.manage') }}
         </RouterLink>
       </div>
       <template v-if="desktop.appsExpanded">
@@ -97,11 +96,6 @@
         >
           <v-icon :icon="mdiMenu" size="18" />
         </button>
-        <span></span>
-        <button type="button" class="done" @click="finish">
-          {{ t('desktop.settings.done') }}
-          <v-icon :icon="mdiCheck" size="15" />
-        </button>
       </header>
 
       <div class="sheet-scroll">
@@ -117,19 +111,17 @@
 import './settings.css'
 import {
   mdiArrowLeft,
-  mdiCheck,
   mdiChevronDown,
   mdiCogOutline,
   mdiFolderOutline,
   mdiMenu,
-  mdiPageLayoutSidebarLeft,
   mdiRobotOutline,
   mdiShieldCheckOutline,
   mdiViewGridOutline,
 } from '@mdi/js'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { useAssistantPrefsStore } from '@/stores/assistantPrefs'
 import { useDesktopStore } from '@/stores/desktop'
 import AgentsPane from '@/views/Settings/AgentsPane.vue'
@@ -140,7 +132,6 @@ type SettingsSection = 'general' | 'agents' | 'privacy'
 
 const { t } = useI18n()
 const route = useRoute()
-const router = useRouter()
 const desktop = useDesktopStore()
 const prefs = useAssistantPrefsStore()
 
@@ -173,11 +164,6 @@ watch(
     navOpen.value = false
   }
 )
-
-/** 完成回到主入口；由路由守卫处理"返回原页面" */
-function finish() {
-  void router.push({ path: '/home' })
-}
 
 onMounted(() => {
   void desktop.init()

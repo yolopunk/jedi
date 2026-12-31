@@ -24,14 +24,14 @@
 
     <!-- 列表视图：计划任务 + 运行历史（Tasks.dc.html） -->
     <section v-else-if="mode === 'list'" class="auto-wrap">
-      <div class="auto-headrow">
-        <h1>{{ t('desktop.tasks.title') }}</h1>
+      <div class="auto-headrow page-toolbar">
+        <h1 class="page-heading">{{ t('desktop.tasks.title') }}</h1>
         <button type="button" class="agents-button primary" data-testid="automation-create" @click="emit('create')">
           <v-icon :icon="mdiPlus" size="17" aria-hidden="true" />
           {{ t('desktop.tasks.create') }}
         </button>
       </div>
-      <div class="auto-tabs" role="tablist" :aria-label="t('desktop.tasks.title')">
+      <div class="auto-tabs" role="tablist" @keydown="navigateTabs" :aria-label="t('desktop.tasks.title')">
         <button
           v-for="key in FILTERS"
           :key="key"
@@ -39,6 +39,7 @@
           class="auto-tab"
           role="tab"
           :aria-selected="filter === key"
+          :tabindex="filter === key ? 0 : -1"
           :class="{ selected: filter === key }"
           @click="selectFilter(key)"
         >
@@ -68,7 +69,6 @@
                   {{ t('desktop.tasks.nextDue', { time: fmtTime(plan.nextDue, plan.rule.timezone), timezone: plan.rule.timezone }) }}
                 </small>
               </span>
-              <span v-if="!plan.enabled" class="agents-badge is-warning">{{ t('desktop.tasks.statusPaused') }}</span>
               <span v-if="plan.issue" class="agents-badge is-danger" role="alert">
                 {{ t('desktop.tasks.needsAttention') }}: {{ plan.issue }}
               </span>
@@ -82,9 +82,6 @@
                 <button type="button" class="agents-button quiet" :disabled="busy" @click="runAction(plan.enabled ? 'pause' : 'resume', plan.id)">
                   {{ t(plan.enabled ? 'desktop.tasks.action.pause' : 'desktop.tasks.action.resume') }}
                 </button>
-                <button type="button" class="agents-button quiet" :disabled="busy" @click="editPlan(plan)">
-                  {{ t('desktop.tasks.action.edit') }}
-                </button>
                 <template v-if="confirmDeleteId === plan.id">
                   <span class="agents-field-error">{{ t('desktop.tasks.deleteHint') }}</span>
                   <button type="button" class="agents-button danger" :disabled="busy" @click="deletePlan(plan.id)">
@@ -92,9 +89,27 @@
                   </button>
                   <button type="button" class="agents-button quiet" @click="confirmDeleteId = ''">{{ t('common.cancel') }}</button>
                 </template>
-                <button v-else type="button" class="agents-button quiet" :disabled="busy" @click="confirmDeleteId = plan.id">
-                  {{ t('desktop.tasks.action.del') }}
-                </button>
+                <v-menu v-else location="bottom end" :offset="4">
+                  <template #activator="{ props: menuProps }">
+                    <button
+                      v-bind="menuProps"
+                      type="button"
+                      class="agents-button quiet plan-menu"
+                      :aria-label="t('desktop.tasks.action.more', { name: plan.name })"
+                      :disabled="busy"
+                    >
+                      <v-icon :icon="mdiDotsHorizontal" size="18" />
+                    </button>
+                  </template>
+                  <v-list density="compact" min-width="144">
+                    <v-list-item :disabled="busy" @click="editPlan(plan)">
+                      {{ t('desktop.tasks.action.edit') }}
+                    </v-list-item>
+                    <v-list-item :disabled="busy" @click="confirmDeleteId = plan.id">
+                      <span class="plan-delete">{{ t('desktop.tasks.action.del') }}</span>
+                    </v-list-item>
+                  </v-list>
+                </v-menu>
               </span>
             </li>
           </ul>
@@ -120,7 +135,7 @@
                 @click="detailId = detailId === run.id ? '' : run.id"
               >
                 <span class="auto-tile" :class="statusTone(run.status)" aria-hidden="true">
-                  <v-icon :icon="run.status === 'completed' ? mdiCheck : mdiClockOutline" size="21" />
+                  <v-icon :icon="RUN_ICONS[run.status]" size="21" />
                 </span>
                 <span class="auto-grow">
                   <span class="auto-run-name">
@@ -196,8 +211,8 @@
 
     <!-- 编辑器视图：新建 / 编辑计划（Schedule.dc.html） -->
     <section v-else class="auto-wrap">
-      <div class="auto-headrow">
-        <h1>{{ t('desktop.tasks.editorTitle') }}</h1>
+      <div class="auto-headrow page-toolbar">
+        <h1 class="page-heading">{{ t('desktop.tasks.editorTitle') }}</h1>
         <button type="button" class="agents-button quiet" data-testid="automation-back" :disabled="busy" @click="emit('back', originalPlan)">
           <v-icon :icon="mdiArrowLeft" size="17" aria-hidden="true" />
           {{ t('desktop.tasks.backToList') }}
@@ -378,9 +393,9 @@ import {
   mdiAlertCircleOutline,
   mdiArrowLeft,
   mdiBookOpenOutline,
-  mdiCheck,
   mdiChevronRight,
   mdiClockOutline,
+  mdiDotsHorizontal,
   mdiPlus,
 } from '@mdi/js'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -398,6 +413,8 @@ import {
   type Run,
   type TaskList,
 } from '@/api/personalTasks'
+import { navigateTabs } from '@/components/common/tabNavigation'
+import { RUN_ICONS } from '@/components/personal/runStatus'
 import { useAgentHubStore } from '@/stores/agentHub'
 import type { AgentGroup } from '@/types/agents'
 import ReportReader from '@/views/Automation/ReportReader.vue'
@@ -971,7 +988,7 @@ function fmtTime(sec: number, timezone: string) {
   width: 100%;
   max-width: 864px;
   margin: 0 auto;
-  padding: 22px 28px 44px;
+  padding: 18px var(--page-gutter) 44px;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -1181,6 +1198,9 @@ function fmtTime(sec: number, timezone: string) {
   min-height: 32px;
   padding: 4px 9px;
   font-size: 12px;
+}
+.plan-delete {
+  color: var(--danger);
 }
 .auto-item-actions .agents-field-error {
   flex-basis: 100%;

@@ -4,10 +4,10 @@
       <!-- 页头：标题 + 导入 / 录屏 / 区域截图 -->
       <header class="between capture-head">
         <div class="heading">
-          <h1>{{ t('desktop.capture.title') }}</h1>
+          <h1 class="page-heading">{{ t('desktop.capture.title') }}</h1>
           <small>{{ t('desktop.capture.subtitle') }}</small>
         </div>
-        <div class="row head-actions">
+        <div class="row head-actions page-toolbar">
           <button class="btn outline" type="button" :disabled="importing" @click="importImage">
             <v-progress-circular v-if="importing" indeterminate size="15" width="2" />
             <v-icon v-else :icon="mdiFolderOpenOutline" size="17" aria-hidden="true" />
@@ -148,7 +148,12 @@
           </article>
         </div>
         <div v-else-if="loading" class="gallery-skeleton" :aria-label="t('common.refresh')"><div v-for="i in 6" :key="i" class="skeleton-frame"></div></div>
-        <div v-else-if="recent.length" class="empty-filtered"><p>{{ t('desktop.capture.emptyFiltered') }}</p></div>
+        <EmptyResult
+          v-else-if="recent.length"
+          :message="t('desktop.capture.emptyFiltered')"
+          :action="t('common.clearFilters')"
+          @reset="resetFilters"
+        />
         <div v-else-if="!error" class="empty-state">
           <div class="empty-frames" aria-hidden="true"><span></span><span><v-icon :icon="mdiCropFree" size="32" /></span><span></span></div>
           <h3>{{ t('screenshot.recentEmpty') }}</h3><p>{{ t('screenshot.galleryDescription') }}</p>
@@ -407,6 +412,7 @@ import {
   screenshotBegin,
   setPinKeys,
 } from '@/api/screenshot'
+import EmptyResult from '@/components/common/EmptyResult.vue'
 import { useScreenshotHotkey } from '@/composables/useScreenshotHotkey'
 import BeautifyEditor from './BeautifyEditor.vue'
 import OcrPanel from './OcrPanel.vue'
@@ -482,6 +488,11 @@ const filterOptions = computed(() => [
 ])
 
 const searchName = ref('')
+function resetFilters() {
+  filterKind.value = 'all'
+  searchName.value = ''
+}
+
 const visibleGroups = computed(() =>
   groups.value
     .map(group => ({
@@ -1096,7 +1107,7 @@ h1, h2, h3, p { margin: 0; }
   width: 100%;
   max-width: 1170px;
   margin: 0 auto;
-  padding: 10px clamp(18px, 3.4vw, 54px) 96px;
+  padding: 10px var(--page-gutter) 96px;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -1347,8 +1358,6 @@ h1 { font-size: 27px; font-weight: 600; letter-spacing: -0.6px; line-height: 1.3
 .card-check:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* 空态与骨架 */
-.empty-filtered { display: grid; place-items: center; min-height: 200px; }
-.empty-filtered p { color: var(--text-muted); font-size: 13px; }
 .empty-state { min-height: 400px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
 .empty-frames { display: flex; align-items: center; height: 120px; margin-bottom: 30px; }
 .empty-frames span { display: grid; width: 94px; height: 110px; place-items: center; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--bg-elevated); color: var(--accent); box-shadow: var(--shadow-md); }

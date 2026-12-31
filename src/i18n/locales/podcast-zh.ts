@@ -48,6 +48,7 @@ export default {
   opmlFile: '选择 OPML 文件',
   cancel: '取消',
   import: '导入',
+  emptyNotes: '本集暂无节目简介。',
   showNotes: '节目详情',
   episodesCount: '{count} 集',
   selectOpml: '选择一个 OPML 文件以导入您的订阅。',

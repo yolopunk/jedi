@@ -57,20 +57,6 @@
   },
   {
     "rule": "ui-literal",
-    "file": "src/components/hosts/dialogs/AddGroupDialog.vue",
-    "detail": "NAME",
-    "count": 1,
-    "reason": "Existing literal; review localization or non-translatable notation separately."
-  },
-  {
-    "rule": "ui-literal",
-    "file": "src/components/hosts/dialogs/AddGroupDialog.vue",
-    "detail": "URL",
-    "count": 1,
-    "reason": "Existing literal; review localization or non-translatable notation separately."
-  },
-  {
-    "rule": "ui-literal",
     "file": "src/components/hosts/dialogs/AddHostDialog.vue",
     "detail": "placeholder=example.com",
     "count": 1,

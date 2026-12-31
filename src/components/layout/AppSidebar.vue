@@ -4,23 +4,8 @@
     :class="{ 'rail--overlay': overlay }"
     :aria-label="$t('desktop.shell.nav.sidebar')"
   >
-    <!-- 品牌行：logo + 标题 + 收起按钮（收起后由标题栏的展开按钮唤回） -->
-    <div class="rail-head">
-      <img class="rail-logo" :src="logoSrc" alt="" width="28" height="28" />
-      <strong class="rail-brand">{{ $t('desktop.shell.brand') }}</strong>
-      <button
-        type="button"
-        class="rail-icon-btn"
-        :aria-label="$t('desktop.shell.nav.collapse')"
-        :title="$t('desktop.shell.nav.collapse')"
-        @click="desktop.setSidebarCollapsed(true)"
-      >
-        <v-icon :icon="mdiPageLayoutSidebarLeft" size="18" />
-      </button>
-    </div>
-
     <!-- 主导航 -->
-    <RouterLink to="/home" class="nav nav-primary" :class="{ selected: isPrefix('/home') }" @click="emitNavigate">
+    <RouterLink to="/home" class="nav nav-primary" @click="emitNavigate">
       <v-icon :icon="mdiPlus" size="20" />
       <span>{{ $t('desktop.shell.nav.newChat') }}</span>
     </RouterLink>
@@ -53,7 +38,7 @@
         :title="$t('desktop.shell.nav.manage')"
         @click="emitNavigate"
       >
-        <v-icon :icon="mdiPageLayoutSidebarLeft" size="15" />
+        {{ $t('desktop.shell.nav.manage') }}
       </RouterLink>
     </div>
     <template v-if="desktop.appsExpanded">
@@ -135,14 +120,12 @@ import {
   mdiFolderOutline,
   mdiMagnify,
   mdiMessageOutline,
-  mdiPageLayoutSidebarLeft,
   mdiPlus,
   mdiViewGridOutline,
 } from '@mdi/js'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { useTheme } from '@/composables/useTheme'
 import { useAgentsStore } from '@/stores/agents'
 import { useAiChatStore } from '@/stores/aiChat'
 import { useDesktopStore } from '@/stores/desktop'
@@ -161,14 +144,6 @@ const router = useRouter()
 const desktop = useDesktopStore()
 const agents = useAgentsStore()
 const chat = useAiChatStore()
-
-// 使用透明品牌标记，与侧栏底色融为一体（深浅色各一份）。
-const { isDark } = useTheme()
-const logoSrc = computed(() =>
-  isDark.value
-    ? '/branding/jedi-mark-white.svg?v=jedi-koala-20261003'
-    : '/branding/jedi-mark.svg?v=jedi-koala-20261003'
-)
 
 const GROUP_LIMIT = 4
 const SESSION_LIMIT = 4
@@ -268,7 +243,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  width: 248px;
+  width: var(--navigation-width);
   flex-shrink: 0;
   height: 100%;
   padding: 12px 12px 14px;
@@ -300,49 +275,6 @@ onUnmounted(() => {
 .rail::-webkit-scrollbar-thumb {
   background: rgb(var(--text-rgb) / 0.2);
   border-radius: 2px;
-}
-
-.rail-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 2px 2px 12px;
-}
-
-.rail-logo {
-  width: 28px;
-  height: 28px;
-  object-fit: contain;
-}
-
-.rail-brand {
-  flex: 1;
-  min-width: 0;
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: -0.5px;
-  color: var(--text);
-  line-height: 1.2;
-}
-
-.rail-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: background var(--motion-fast) ease, color var(--motion-fast) ease;
-}
-
-.rail-icon-btn:hover {
-  background: rgb(var(--text-rgb) / 0.06);
-  color: var(--text);
 }
 
 /* 导航行（设计稿 .rail .nav）：sub 图标 + 文案，hover 亮起，selected 蓝染 */
@@ -392,7 +324,6 @@ onUnmounted(() => {
 }
 
 .nav:focus-visible,
-.rail-icon-btn:focus-visible,
 .appgroup-toggle:focus-visible,
 .manage-link:focus-visible {
   outline: 2px solid var(--accent);
@@ -407,13 +338,10 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-/* 新对话：白卡 + hairline + 轻投影的主按钮（设计稿 .rail .nav.primary） */
 .nav-primary {
   margin-bottom: 6px;
   min-height: 36px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-sm);
+  background: transparent;
   color: var(--text);
   font-weight: 500;
 }
@@ -465,7 +393,9 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
+  padding: 0 6px;
+  font-size: 12px;
+  text-decoration: none;
   height: 26px;
   border-radius: 7px;
   color: var(--text-subtle);
@@ -528,6 +458,10 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
+@media (max-width: 1100px) {
+  .nav-time { display: none; }
+}
+
 /* 底部设置入口（设计稿 rail 底部用户行） */
 .rail-foot {
   margin-top: auto;
@@ -561,7 +495,6 @@ onUnmounted(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rail-icon-btn,
   .nav,
   .manage-link,
   .appgroup-toggle :deep(.v-icon) {

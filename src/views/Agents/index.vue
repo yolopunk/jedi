@@ -2,13 +2,12 @@
   <div ref="workspaceElement" class="agents-workspace" data-testid="agents-workspace">
     <header class="workspace-header">
       <div class="workspace-brand">
-        <span class="workspace-icon" aria-hidden="true"><v-icon :icon="mdiAccountGroupOutline" size="22" /></span>
         <div>
-          <h1>{{ t('agents.title') }}</h1>
+          <h1 class="page-heading">{{ t('agents.title') }}</h1>
           <p>{{ t('agents.subtitle') }}</p>
         </div>
       </div>
-      <div class="workspace-actions">
+      <div class="workspace-actions page-toolbar">
         <button type="button" class="agents-button" data-testid="agents-automation" @click="openTaskCenter()">
           <v-icon :icon="mdiCalendarClockOutline" size="17" aria-hidden="true" />
           {{ t('taskInbox.title') }}
@@ -86,6 +85,7 @@
             :key="group.id"
             type="button"
             class="group-item"
+            :title="group.projectPath"
             :class="{ selected: group.id === store.currentGroupId }"
             :aria-pressed="group.id === store.currentGroupId"
             :data-group-id="group.id"
@@ -613,10 +613,9 @@ onUnmounted(() => {
 
 <style scoped>
 .agents-workspace { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; background: var(--bg); container-type: inline-size; }
-.workspace-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding: 16px 20px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.workspace-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding: 12px var(--page-gutter); border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .workspace-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .workspace-brand > div { min-width: 0; }
-.workspace-icon { display: flex; align-items: center; justify-content: center; width: 38px; height: 38px; border: 1px solid var(--border); border-radius: 10px; color: var(--accent); background: var(--bg-elevated); flex-shrink: 0; }
 .workspace-brand h1 { margin: 0; font-size: 17px; font-weight: 650; line-height: 1.4; letter-spacing: -.2px; }
 .workspace-brand p { margin: 2px 0 0; font-size: 11px; color: var(--text-muted); }
 .workspace-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
@@ -685,6 +684,39 @@ onUnmounted(() => {
 .delete-dialog-body > p { color: var(--text-muted); font-size: 13px; line-height: 1.8; margin: 8px 0 0; overflow-wrap: anywhere; }
 .delete-dialog-body .agents-error { margin-top: 14px; }
 .delete-dialog-footer { padding: 16px 24px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--border); background: var(--bg-elevated); }
+@container (min-width: 651px) and (max-width: 939px) {
+  .workspace-grid.compact-members {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .groups-panel {
+    padding: 0 var(--page-gutter);
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .groups-panel:has(.group-list:empty),
+  .groups-heading, .groups-hint, .sidebar-create, .group-summary, .group-project { display: none; }
+  .group-list {
+    flex-direction: row;
+    gap: 4px;
+    overflow-x: auto;
+    padding: 5px;
+    scrollbar-width: thin;
+  }
+  .group-item {
+    flex: none;
+    width: auto;
+    max-width: 220px;
+    padding: 5px 10px;
+    background: transparent;
+    border-color: transparent;
+    border-radius: 6px;
+  }
+}
+@media (max-height: 740px) {
+  .workspace-brand p { display: none; }
+  .workspace-header, .conversation-header { padding-block: 8px; }
+}
 @container (max-width: 790px) {
   .scan-button { width: 36px; padding: 7px; }
   .scan-button > span { display: none; }

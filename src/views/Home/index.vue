@@ -176,7 +176,6 @@ import {
   mdiCrop,
   mdiFolderOutline,
   mdiPlus,
-  mdiShieldCheckOutline,
 } from '@mdi/js'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -190,7 +189,6 @@ import {
   takePendingHomeContext,
 } from '@/agent/desktopAsk'
 import { openTaskCenter } from '@/agent/taskInbox'
-import type { Run } from '@/api/personalTasks'
 import {
   formatItemTime,
   loadTaskActivity,
@@ -200,6 +198,7 @@ import {
   sessionTime,
 } from '@/components/personal/activity'
 import PersonalItemRow from '@/components/personal/PersonalItemRow.vue'
+import { RUN_ICONS, RUN_TONES } from '@/components/personal/runStatus'
 import { useAgentHubStore } from '@/stores/agentHub'
 import { useAiChatStore } from '@/stores/aiChat'
 
@@ -323,17 +322,6 @@ interface RecentItem {
   open: () => void
 }
 
-const RUN_TONES: Record<Run['status'], RecentItem['tone']> = {
-  queued: 'muted',
-  running: 'blue',
-  completed: 'ok',
-  failed: 'warn',
-  stopped: 'muted',
-  skipped: 'muted',
-  interrupted: 'warn',
-  pending: 'warn',
-}
-
 const recentItems = ref<RecentItem[]>([])
 
 function itemMeta(timestamp: number): string {
@@ -350,7 +338,7 @@ async function loadRecent(): Promise<void> {
     for (const run of activity.data.runs.slice(0, 2)) {
       items.push({
         key: `run-${run.id}`,
-        icon: mdiShieldCheckOutline,
+        icon: RUN_ICONS[run.status],
         title: run.name,
         detail: t(`desktop.home.resume.run.${run.status}`),
         meta: itemMeta(runTime(run)),
@@ -626,12 +614,13 @@ onMounted(async () => {
 
 /* 接着上次 */
 .resume {
-  margin-top: 45px;
+  margin-top: 32px;
 }
 
 .resume-label {
   margin: 0 8px 6px;
   font-size: 13px;
+  font-weight: 600;
   color: var(--text-muted);
 }
 

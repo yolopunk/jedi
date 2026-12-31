@@ -520,6 +520,7 @@ export default {
     },
   },
   common: {
+    clearFilters: '清除筛选',
     confirm: '确认',
     cancel: '取消',
     save: '保存',

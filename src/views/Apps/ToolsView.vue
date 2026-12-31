@@ -2,7 +2,7 @@
   <div class="tools-page">
     <!-- 页头：标题 + 技能与连接入口（与全部应用页的助手能力同源） -->
     <header class="page-head">
-      <h1>{{ $t('desktop.tools.title') }}</h1>
+      <h1 class="page-heading">{{ $t('desktop.tools.title') }}</h1>
       <RouterLink to="/skills" class="btn btn-outline">
         <v-icon :icon="mdiRobotOutline" size="18" />
         {{ $t('desktop.tools.skills') }}
@@ -66,7 +66,13 @@
       </section>
     </div>
 
-    <p v-if="showEmpty" class="empty">{{ $t('desktop.tools.empty') }}</p>
+    <EmptyResult
+      v-if="showEmpty"
+      :message="$t('desktop.tools.empty')"
+      :icon="mdiPinOutline"
+      :action="$t('common.clearFilters')"
+      @reset="onlyPinned = false"
+    />
   </div>
 </template>
 
@@ -81,6 +87,7 @@ import {
 } from '@mdi/js'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import EmptyResult from '@/components/common/EmptyResult.vue'
 import { useStorage } from '@/composables/useStorage'
 import { DESKTOP_APPS, useDesktopStore } from '@/stores/desktop'
 
@@ -494,12 +501,6 @@ function pinHint(tool: ToolCard): string {
 }
 
 .card-desc {
-  font-size: 13px;
-  color: var(--text-muted);
-}
-
-.empty {
-  margin: 0;
   font-size: 13px;
   color: var(--text-muted);
 }

@@ -42,19 +42,19 @@
       </button>
     </div>
 
-    <div v-else class="empty-state">
-      <div class="empty-icon" aria-hidden="true">◇</div>
-      <div class="empty-text">{{ $t('podcast.notFound') }}</div>
-      <button class="console-btn primary mt-4" @click="$emit('add')">
-        <span class="btn-text">{{ $t('podcast.addShow') }}</span>
-      </button>
-    </div>
+    <EmptyResult
+      v-else
+      :message="$t('podcast.notFound')"
+      :action="searchQuery ? $t('common.clearFilters') : $t('podcast.addShow')"
+      @reset="searchQuery ? $emit('clear') : $emit('add')"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { PodcastSubscription } from '@/api/podcast'
+import EmptyResult from '@/components/common/EmptyResult.vue'
 
 const props = defineProps<{
   subscriptions: PodcastSubscription[]
@@ -67,6 +67,7 @@ const props = defineProps<{
 defineEmits<{
   (e: 'select', sub: PodcastSubscription): void
   (e: 'add'): void
+  (e: 'clear'): void
 }>()
 
 const filteredSubscriptions = computed(() => {
@@ -87,26 +88,28 @@ function isPaidPodcast(sub: PodcastSubscription) {
 </script>
 
 <style scoped>
-/* 订阅封面网格（Podcast.dc.html .podgrid）：方形封面 + 名称。
-   首页里网格按内容高度展示，过长时在自身滚动，不让出列表区空间 */
+/* 单行横向浏览，保留完整的封面和节目名称。 */
 .podcasts-grid-container {
-  flex: 0 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 2px 0 8px;
+  flex: none;
+  overflow-x: auto;
+  padding: 3px 3px 8px;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
 }
 
 .podgrid {
   display: grid;
-  gap: 16px;
-  grid-template-columns: repeat(auto-fit, minmax(116px, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: clamp(70px, (100% - 96px) / 9, 116px);
+  gap: 12px;
 }
 
 .pod-tile {
+  scroll-snap-align: start;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 8px;
+  gap: 5px;
   min-width: 0;
   padding: 0;
   text-align: left;
@@ -255,23 +258,4 @@ function isPaidPodcast(sub: PodcastSubscription) {
   }
 }
 
-/* 空态 */
-.empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 48px 0;
-}
-
-.empty-icon {
-  font-size: 26px;
-  color: var(--text-subtle);
-}
-
-.empty-text {
-  font-size: 13px;
-  color: var(--text-muted);
-}
 </style>

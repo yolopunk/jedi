@@ -5,7 +5,7 @@
       <small>{{ t('desktop.settings.privacy.subtitle') }}</small>
     </header>
 
-    <div class="tabs" role="tablist" :aria-label="t('desktop.settings.sections.privacy')">
+    <div class="tabs" role="tablist" @keydown="navigateTabs" :aria-label="t('desktop.settings.sections.privacy')">
       <button
         v-for="tab in tabs"
         :key="tab.value"
@@ -14,6 +14,7 @@
         class="tab"
         :class="{ selected: activeTab === tab.value }"
         :aria-selected="activeTab === tab.value"
+        :tabindex="activeTab === tab.value ? 0 : -1"
         @click="activeTab = tab.value"
       >
         {{ tab.label }}
@@ -154,6 +155,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { openTaskCenter } from '@/agent/taskInbox'
 import type { Tool, ToolRisk } from '@/agent/tools/types'
+import { navigateTabs } from '@/components/common/tabNavigation'
 import { useAgentsStore } from '@/stores/agents'
 import { useAssistantPrefsStore } from '@/stores/assistantPrefs'
 import { useToolsStore } from '@/stores/tools'

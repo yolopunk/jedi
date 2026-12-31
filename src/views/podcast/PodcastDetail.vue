@@ -99,7 +99,7 @@
     </div>
 
     <!-- 状态筛选（§3.2）：全部 / 未听 / 收听中 / 已听完 -->
-    <div class="filter-row flex-shrink-0" role="tablist" :aria-label="$t('podcast.filterLabel')">
+    <div class="filter-row flex-shrink-0" role="tablist" @keydown="navigateTabs" :aria-label="$t('podcast.filterLabel')">
       <button
         v-for="option in FILTER_OPTIONS"
         :key="option.value"
@@ -107,6 +107,7 @@
         class="filter-chip"
         role="tab"
         :aria-selected="statusFilter === option.value"
+        :tabindex="statusFilter === option.value ? 0 : -1"
         :class="{ active: statusFilter === option.value }"
         @click="statusFilter = option.value"
       >
@@ -142,8 +143,15 @@
           tabindex="0"
           @click="$emit('play-episode', ep)"
           @keydown.enter="rowEnter($event, ep)"
+          @keydown.space="rowEnter($event, ep)"
         >
-          <span class="episode-cover" role="button" tabindex="0" :title="$t('podcast.info')" @click.stop="$emit('show-notes', ep)" @keydown.enter.prevent="$emit('show-notes', ep)">
+          <button
+            type="button"
+            class="episode-cover"
+            :title="$t('podcast.showNotes')"
+            :aria-label="`${$t('podcast.showNotes')} · ${ep.title}`"
+            @click.stop="$emit('show-notes', ep)"
+          >
             <img
               v-if="ep.image_url || currentSub?.image_url"
               :src="ep.image_url || currentSub?.image_url"
@@ -155,9 +163,9 @@
               <span class="date-day">{{ formatDay(ep.pub_date) }}</span>
             </span>
             <span class="episode-overlay">
-              <span class="overlay-icon">ℹ</span>
+              <v-icon :icon="mdiTextBoxOutline" size="20" aria-hidden="true" />
             </span>
-          </span>
+          </button>
 
           <span class="episode-body">
             <b class="episode-title">{{ ep.title }}</b>
@@ -233,10 +241,12 @@
 </template>
 
 <script setup lang="ts">
+import { mdiTextBoxOutline } from '@mdi/js'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { openAsk } from '@/agent/desktopAsk'
 import type { PodcastEpisode, PodcastSubscription } from '@/api/podcast'
+import { navigateTabs } from '@/components/common/tabNavigation'
 import { usePodcastLater } from '@/composables/usePodcastLater'
 import { usePodcastLibrary } from '@/composables/usePodcastLibrary'
 import type { PodcastStatusFilter } from '@/composables/usePodcastManager'
@@ -764,6 +774,8 @@ function rowEnter(event: KeyboardEvent, ep: PodcastEpisode) {
 }
 
 .episode-cover {
+  display: block;
+  padding: 0;
   position: relative;
   width: 54px;
   height: 54px;
@@ -819,10 +831,6 @@ function rowEnter(event: KeyboardEvent, ep: PodcastEpisode) {
 .episode-cover:hover .episode-overlay,
 .episode-cover:focus-visible .episode-overlay {
   opacity: 1;
-}
-
-.overlay-icon {
-  font-size: 18px;
 }
 
 .episode-body {

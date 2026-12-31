@@ -4,7 +4,8 @@
   <v-app v-else>
     <div class="app-layout" :style="{ '--title-bar-height': `${TITLE_BAR_TOTAL_HEIGHT}px` }">
       <AppHeader
-        :sidebar-hidden="headerToggleVisible"
+        :show-sidebar-toggle="!settingsActive"
+        :sidebar-open="railOpen"
         @toggle-sidebar="toggleSidebar"
         @show-settings="goSettings"
       />
@@ -122,10 +123,6 @@ const railOpen = computed(() => {
   if (isBareLayout.value || settingsActive.value) return false
   return isNarrow.value ? overlayOpen.value : !desktop.sidebarCollapsed
 })
-
-const headerToggleVisible = computed(
-  () => !isBareLayout.value && !settingsActive.value && !railOpen.value
-)
 
 const toggleSidebar = () => {
   if (isNarrow.value) {
